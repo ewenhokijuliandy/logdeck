@@ -1,4 +1,4 @@
-import { countLevels, emptyLevelCounts, type LevelCounts } from '../../shared/levels.ts'
+import { countLevels, EMPTY_LEVEL_COUNTS, type LevelCounts } from '../../shared/levels.ts'
 import type { LogRecord, StreamMeta, StreamSnapshot, StreamStatus } from '../../shared/types.ts'
 import { mergeRecords } from '../lib/stream-merge.ts'
 import { createEmptyEntry, type StreamEntry } from './stream-entry.ts'
@@ -11,6 +11,12 @@ export type StreamUpdate = {
   levelCounts?: LevelCounts
 }
 
+function addCounts(base: LevelCounts, records: readonly LogRecord[]): LevelCounts {
+  const next: LevelCounts = { ...base }
+  for (const record of records) next[record.level] += 1
+  return next
+}
+
 export function appendRecords(
   entry: StreamEntry,
   records: readonly LogRecord[],
@@ -18,14 +24,19 @@ export function appendRecords(
   cap: number,
 ): StreamEntry {
   const merged = mergeRecords(entry.records, records, cap)
+  if (merged.stale) return entry
+  const counts =
+    merged.removed.length === 0
+      ? addCounts(entry.levelCounts, merged.appended)
+      : countLevels(merged.records)
   return {
     ...entry,
-    records: merged,
+    records: merged.records,
     dropped: dropped ?? entry.dropped,
-    lineCount: merged.length,
-    levelCounts: countLevels(merged),
-    lastSeq: merged[merged.length - 1]?.seq ?? entry.lastSeq,
-    firstSeq: merged[0]?.seq ?? null,
+    lineCount: merged.records.length,
+    levelCounts: counts,
+    lastSeq: merged.records[merged.records.length - 1]?.seq ?? entry.lastSeq,
+    firstSeq: merged.records[0]?.seq ?? null,
   }
 }
 
@@ -46,8 +57,8 @@ export function clearRecords(entry: StreamEntry): StreamEntry {
     records: [],
     dropped: 0,
     lineCount: 0,
-    levelCounts: emptyLevelCounts(),
-    pausedAt: null,
+    levelCounts: { ...EMPTY_LEVEL_COUNTS },
+    pausedSeq: null,
   }
 }
 
@@ -68,26 +79,41 @@ export function applySnapshot(
   snapshot: StreamSnapshot,
   cap: number,
 ): StreamEntry {
+  const existingLast = entry.lastSeq
+  const snapshotLast = snapshot.lastSeq
+  if (existingLast !== null && snapshotLast !== null && snapshotLast < existingLast) {
+    return entry
+  }
+
   if (snapshot.gap) {
+    const records = [...snapshot.records]
     return {
       ...entry,
-      records: [...snapshot.records],
+      records,
       dropped: snapshot.dropped,
-      lineCount: snapshot.records.length,
-      levelCounts: countLevels(snapshot.records),
-      lastSeq: snapshot.lastSeq,
-      firstSeq: snapshot.records[0]?.seq ?? null,
+      lineCount: records.length,
+      levelCounts: countLevels(records),
+      lastSeq: snapshot.lastSeq ?? existingLast,
+      firstSeq: records[0]?.seq ?? null,
     }
   }
+
   const merged = mergeRecords(entry.records, snapshot.records, cap)
+  if (merged.stale) {
+    return { ...entry, dropped: Math.max(entry.dropped, snapshot.dropped) }
+  }
+  const counts =
+    merged.removed.length === 0
+      ? addCounts(entry.levelCounts, merged.appended)
+      : countLevels(merged.records)
   return {
     ...entry,
-    records: merged,
+    records: merged.records,
     dropped: snapshot.dropped,
-    lineCount: merged.length,
-    levelCounts: countLevels(merged),
-    lastSeq: snapshot.lastSeq ?? entry.lastSeq,
-    firstSeq: merged[0]?.seq ?? null,
+    lineCount: merged.records.length,
+    levelCounts: counts,
+    lastSeq: snapshot.lastSeq ?? existingLast,
+    firstSeq: merged.records[0]?.seq ?? null,
   }
 }
 
@@ -111,20 +137,22 @@ export function createManualEntry(
 }
 
 export function applyPaused(entry: StreamEntry, paused: boolean): StreamEntry {
-  if (!paused) return { ...entry, pausedAt: null }
-  if (entry.pausedAt !== null) return entry
+  if (!paused) return { ...entry, pausedSeq: null }
+  if (entry.pausedSeq !== null) return entry
   const newest = entry.lastSeq ?? entry.records[entry.records.length - 1]?.seq ?? 0
-  return { ...entry, pausedAt: newest }
+  return { ...entry, pausedSeq: newest }
 }
 
 export function orderByStoredIds(
   entries: readonly StreamEntry[],
   storedIds: readonly string[],
 ): StreamEntry[] {
+  if (storedIds.length === 0) return [...entries]
+  const byId = new Map(entries.map((entry) => [entry.id, entry]))
   const held = new Set(storedIds)
   const ordered: StreamEntry[] = []
   for (const id of storedIds) {
-    const entry = entries.find((item) => item.id === id)
+    const entry = byId.get(id)
     if (entry !== undefined) ordered.push(entry)
   }
   for (const entry of entries) {
@@ -148,5 +176,8 @@ export function moveStreamOrder(
   const targetIndex = ordered.indexOf(overId)
   if (targetIndex === -1) return null
   ordered.splice(before ? targetIndex : targetIndex + 1, 0, dragId)
-  return ordered
+  for (let index = 0; index < ordered.length; index += 1) {
+    if (ordered[index] !== ids[index]) return ordered
+  }
+  return null
 }

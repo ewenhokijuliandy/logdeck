@@ -9,8 +9,9 @@ import {
 import { openBrowser } from './browser.ts'
 import { connectIngestSocket } from './ingest-socket.ts'
 import { createLineBatcher } from './line-batcher.ts'
+import { sleep } from './sleep.ts'
 import type { CliStatus } from './status.ts'
-import { WS_CLOSED, WS_OPEN } from './ws-state.ts'
+import { WS_CLOSED, WS_CLOSED_NORMAL, WS_OPEN } from './ws-state.ts'
 
 type StreamCreation = {
   id: string
@@ -26,10 +27,6 @@ const BACKPRESSURE_POLL_MS = 10
 const CONNECT_TIMEOUT_MS = 5000
 const END_FRAME_DELAY_MS = 30
 const WATCHDOG_MS = 200
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 async function createStream(port: number, name: string | null): Promise<StreamCreation> {
   const response = await fetch(`http://127.0.0.1:${port}/api/streams`, {
@@ -89,7 +86,8 @@ export async function runPipe(options: PipeOptions): Promise<void> {
         color: detectBannerColor(),
       }),
     )
-  } else {
+  }
+  if (!options.status.tty) {
     options.status.info(
       `streaming "${created.name}" on http://127.0.0.1:${String(options.port)} — Ctrl+C to stop`,
     )
@@ -114,12 +112,12 @@ export async function runPipe(options: PipeOptions): Promise<void> {
     watchdog = null
   }
 
-  function exitQuietly(): void {
+  function exitQuietly(exitCode: number): void {
     if (!running) return
     stopSocketHandling()
     batcher.cancel()
     readline?.close()
-    process.exit(0)
+    process.exit(exitCode)
   }
 
   function ship(text: string): Promise<void> {
@@ -155,11 +153,12 @@ export async function runPipe(options: PipeOptions): Promise<void> {
     })
   }
 
-  ingestSocket.addEventListener('close', () => {
-    if (running) exitQuietly()
+  ingestSocket.addEventListener('close', (event) => {
+    if (!running) return
+    exitQuietly(event.code === WS_CLOSED_NORMAL ? 0 : 1)
   })
   ingestSocket.addEventListener('error', () => {
-    if (running) exitQuietly()
+    if (running) exitQuietly(1)
   })
 
   readline = createInterface({
@@ -179,7 +178,7 @@ export async function runPipe(options: PipeOptions): Promise<void> {
   process.on('SIGINT', () => finish(0))
 
   watchdog = setInterval(() => {
-    if (running && ingestSocket.readyState === WS_CLOSED) exitQuietly()
+    if (running && ingestSocket.readyState === WS_CLOSED) exitQuietly(1)
   }, WATCHDOG_MS)
 
   if (created.shouldOpenBrowser && options.openInBrowser) {

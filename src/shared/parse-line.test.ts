@@ -227,6 +227,37 @@ describe('levels', () => {
     expect(parsed.message).toBe('c.v.orders - order persisted with level info inside text')
   })
 
+  test('a bracket level token mid-line is not consumed', () => {
+    const parsed = parseLine('payment [ERROR] declined')
+    expect(parsed.level).toBe('unknown')
+    expect(parsed.message).toBe('payment [ERROR] declined')
+  })
+
+  test('a bracket level token inside a JSON string never destroys the payload', () => {
+    const parsed = parseLine('{"msg":"see [INFO] for details","id":1}')
+    expect(parsed.level).toBe('unknown')
+    expect(parsed.message).toBe('see [INFO] for details')
+    expect(parsed.json).toEqual({ msg: 'see [INFO] for details', id: 1 })
+  })
+
+  test('a bracket level token at the head still wins', () => {
+    const parsed = parseLine('[ERROR] database unavailable')
+    expect(parsed.level).toBe('error')
+    expect(parsed.message).toBe('database unavailable')
+  })
+
+  test('a bracket level token after leading tags still wins', () => {
+    const parsed = parseLine('[api] [eu-1] [WARN] queue depth high')
+    expect(parsed.level).toBe('warn')
+    expect(parsed.message).toBe('queue depth high')
+  })
+
+  test('level detection survives more than eight leading tag groups', () => {
+    const parsed = parseLine('[a] [b] [c] [d] [e] [f] [g] [h] [i] INFO ninth tag group')
+    expect(parsed.level).toBe('info')
+    expect(parsed.message).toBe('ninth tag group')
+  })
+
   test('unknown stack lines never get a level', () => {
     const parsed = parseLine(
       '    at com.example.orders.InvoiceService.print(InvoiceService.java:88)',

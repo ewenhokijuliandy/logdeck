@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   deleteSavedLog,
   fetchSaved,
@@ -7,7 +7,7 @@ import {
   type SavedMeta,
 } from '../app/api.ts'
 import { useStreams } from '../app/store.ts'
-import { formatNumber, formatSavedAt, formatTime } from '../lib/format-time.ts'
+import { formatNumber, formatSavedAt, formatTime, type Zone } from '../lib/format-time.ts'
 import { ConfirmDialog } from './confirm-dialog.tsx'
 import { Segment } from './dialog-frame.tsx'
 import { Icon } from './icons.tsx'
@@ -55,7 +55,7 @@ function LevelMix({ counts }: { counts: SavedMeta['counts'] }) {
   )
 }
 
-export function SavedView({ active, onOpenStream }: SavedViewProps) {
+export function SavedView({ active, onOpenStream, zone }: SavedViewProps) {
   const [list, setList] = useState<SavedMeta[]>([])
   const [error, setError] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -63,10 +63,23 @@ export function SavedView({ active, onOpenStream }: SavedViewProps) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SavedSort>('newest')
   const [deleteTarget, setDeleteTarget] = useState<SavedMeta | null>(null)
+  const renameRef = useRef<HTMLInputElement | null>(null)
 
   const refresh = useCallback(async (): Promise<void> => {
-    setList(await fetchSavedList())
+    const outcome = await fetchSavedList()
+    if (!outcome.ok) {
+      setError(outcome.error)
+      return
+    }
+    setError('')
+    setList(outcome.list)
   }, [])
+
+  useEffect(() => {
+    if (renaming === null) return
+    renameRef.current?.focus()
+    renameRef.current?.select()
+  }, [renaming])
 
   useEffect(() => {
     if (!active) return
@@ -194,6 +207,7 @@ export function SavedView({ active, onOpenStream }: SavedViewProps) {
               <li className="saved-row" key={meta.id}>
                 {renaming === meta.id ? (
                   <input
+                    ref={renameRef}
                     className="saved-rename"
                     aria-label={`Rename ${meta.name}`}
                     value={draftName}
@@ -219,8 +233,8 @@ export function SavedView({ active, onOpenStream }: SavedViewProps) {
                 </span>
                 <LevelMix counts={meta.counts} />
                 <span className="saved-rows">{formatNumber(meta.rowCount)}</span>
-                <span className="saved-when" title={formatTime(meta.savedAt, 'utc')}>
-                  {formatSavedAt(meta.savedAt, 'utc')}
+                <span className="saved-when" title={formatTime(meta.savedAt, zone)}>
+                  {formatSavedAt(meta.savedAt, zone)}
                 </span>
                 <span className="saved-actions">
                   {renaming === meta.id ? (
@@ -285,4 +299,5 @@ export function SavedView({ active, onOpenStream }: SavedViewProps) {
 export type SavedViewProps = {
   active: boolean
   onOpenStream: () => void
+  zone: Zone
 }

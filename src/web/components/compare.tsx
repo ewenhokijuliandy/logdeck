@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react'
-import { useUi } from '../app/ui.ts'
+import { useMemo, useState } from 'react'
 import { decodeJsonText } from '../lib/json-format.ts'
 import {
   type DiffRow,
@@ -62,6 +61,25 @@ function parseSide(text: string): ParsedSide {
   return { present: true, value: decoded.value, error: '' }
 }
 
+type ParsedPair = {
+  leftSide: ParsedSide
+  rightSide: ParsedSide
+  ready: boolean
+  message: string
+}
+
+function parseSides(leftText: string, rightText: string): ParsedPair {
+  const leftSide = parseSide(leftText)
+  const rightSide = parseSide(rightText)
+  if (leftSide.error.length > 0 || rightSide.error.length > 0) {
+    return { leftSide, rightSide, ready: false, message: 'Fix the JSON on both sides to compare.' }
+  }
+  if (!leftSide.present || !rightSide.present) {
+    return { leftSide, rightSide, ready: false, message: 'Paste JSON into both sides.' }
+  }
+  return { leftSide, rightSide, ready: true, message: '' }
+}
+
 function gutterSign(kind: DiffRow['kind']): string {
   if (kind === 'added') return '→'
   if (kind === 'removed') return '←'
@@ -97,38 +115,19 @@ export function CompareView() {
   const [mode, setMode] = useState<'input' | 'diff'>('input')
   const [wrap, setWrap] = useState(true)
   const { copied, copy } = useCopyFeedback()
-  const setCompareStats = useUi((state) => state.setCompareStats)
 
-  const stats = diffStats(rows)
-
-  useEffect(() => {
-    if (rows.length === 0) {
-      setCompareStats(null)
-      return
-    }
-    setCompareStats({
-      added: stats.added,
-      removed: stats.removed,
-      changed: stats.changed,
-      total: rows.length,
-    })
-  }, [rows, stats.added, stats.removed, stats.changed, setCompareStats])
+  const stats = useMemo(() => diffStats(rows), [rows])
 
   function compare(leftText: string, rightText: string): void {
-    const leftSide = parseSide(leftText)
-    const rightSide = parseSide(rightText)
-    setLeftError(leftSide.error)
-    setRightError(rightSide.error)
-    if (leftSide.error.length > 0 || rightSide.error.length > 0) {
+    const parsed = parseSides(leftText, rightText)
+    setLeftError(parsed.leftSide.error)
+    setRightError(parsed.rightSide.error)
+    if (!parsed.ready) {
       setRows([])
-      setMessage('Fix the JSON on both sides to compare.')
+      setMessage(parsed.message)
       return
     }
-    if (!leftSide.present || !rightSide.present) {
-      setRows([])
-      setMessage('Paste JSON into both sides.')
-      return
-    }
+    const { leftSide, rightSide } = parsed
     const next = pairChanged(diffLines(prettyLines(leftSide.value), prettyLines(rightSide.value)))
     setRows(next)
     setMessage(next.length === 0 ? 'Identical JSON' : '')
@@ -169,22 +168,16 @@ export function CompareView() {
   }
 
   function prettifyBoth(): void {
-    const leftSide = parseSide(left)
-    const rightSide = parseSide(right)
-    setLeftError(leftSide.error)
-    setRightError(rightSide.error)
-    if (leftSide.error.length > 0 || rightSide.error.length > 0) {
+    const parsed = parseSides(left, right)
+    setLeftError(parsed.leftSide.error)
+    setRightError(parsed.rightSide.error)
+    if (!parsed.ready) {
       setRows([])
-      setMessage('Both sides must be valid JSON.')
+      setMessage(parsed.message)
       return
     }
-    if (!leftSide.present || !rightSide.present) {
-      setRows([])
-      setMessage('Paste JSON into both sides.')
-      return
-    }
-    const formattedLeft = JSON.stringify(leftSide.value, null, 2)
-    const formattedRight = JSON.stringify(rightSide.value, null, 2)
+    const formattedLeft = JSON.stringify(parsed.leftSide.value, null, 2)
+    const formattedRight = JSON.stringify(parsed.rightSide.value, null, 2)
     setLeft(formattedLeft)
     setRight(formattedRight)
     setRows([])
@@ -211,32 +204,7 @@ export function CompareView() {
     >
       {mode === 'input' ? (
         <div className="diff-panes diff-panes-input">
-          <div className="diff-heads">
-            <div className="diff-head">
-              <span>LEFT · BEFORE</span>
-              <button
-                className="diff-head-copy"
-                type="button"
-                aria-label="Copy the left side"
-                title="Copy the left side"
-                onClick={() => void copy(left)}
-              >
-                <Icon name="copy" />
-              </button>
-            </div>
-            <div className="diff-head right-head">
-              <span>RIGHT · AFTER</span>
-              <button
-                className="diff-head-copy"
-                type="button"
-                aria-label="Copy the right side"
-                title="Copy the right side"
-                onClick={() => void copy(right)}
-              >
-                <Icon name="copy" />
-              </button>
-            </div>
-          </div>
+          <DiffHeads left={left} right={right} copy={copy} />
           <div className="diff-inputs">
             <label className="diff-input-card" data-side="LEFT · BEFORE">
               <textarea
@@ -272,38 +240,15 @@ export function CompareView() {
         </div>
       ) : (
         <div className="diff-panes">
-          <div className="diff-heads">
-            <div className="diff-head">
-              <span>LEFT · BEFORE</span>
-              <button
-                className="diff-head-copy"
-                type="button"
-                aria-label="Copy the left side"
-                title="Copy the left side"
-                onClick={() => void copy(left)}
-              >
-                <Icon name="copy" />
-              </button>
-            </div>
-            <div className="diff-head right-head">
-              <span>RIGHT · AFTER</span>
-              <button
-                className="diff-head-copy"
-                type="button"
-                aria-label="Copy the right side"
-                title="Copy the right side"
-                onClick={() => void copy(right)}
-              >
-                <Icon name="copy" />
-              </button>
-            </div>
-          </div>
           <div className={`diff-scroll${wrap ? ' diff-wrap' : ''}`}>
             {rows.length === 0 ? (
               <p className="diff-empty">{message}</p>
             ) : (
-              rows.map((row, index) => (
-                <DiffRowView key={`${String(index)}-${row.kind}`} row={row} />
+              rows.map((row) => (
+                <DiffRowView
+                  key={`${String(row.leftNo ?? 'x')}:${String(row.rightNo ?? 'x')}`}
+                  row={row}
+                />
               ))
             )}
           </div>
@@ -362,5 +307,44 @@ export function CompareView() {
         </button>
       </div>
     </ToolView>
+  )
+}
+
+function DiffHeads({
+  left,
+  right,
+  copy,
+}: {
+  left: string
+  right: string
+  copy: (text: string) => Promise<void>
+}) {
+  return (
+    <div className="diff-heads">
+      <div className="diff-head">
+        <span>LEFT · BEFORE</span>
+        <button
+          className="diff-head-copy"
+          type="button"
+          aria-label="Copy the left side"
+          title="Copy the left side"
+          onClick={() => void copy(left)}
+        >
+          <Icon name="copy" />
+        </button>
+      </div>
+      <div className="diff-head right-head">
+        <span>RIGHT · AFTER</span>
+        <button
+          className="diff-head-copy"
+          type="button"
+          aria-label="Copy the right side"
+          title="Copy the right side"
+          onClick={() => void copy(right)}
+        >
+          <Icon name="copy" />
+        </button>
+      </div>
+    </div>
   )
 }

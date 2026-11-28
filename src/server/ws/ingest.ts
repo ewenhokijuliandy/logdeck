@@ -24,6 +24,7 @@ export function buildIngestEvents(context: Context, registry: StreamRegistry): W
       registry.setIngestSocket(streamId, authorizedSocket)
     },
     onMessage: (evt, ws) => {
+      if (authorizedSocket === null || authorizedSocket !== (ws as unknown as WsLike)) return
       let payload: unknown = null
       try {
         payload = JSON.parse(toText(evt.data))

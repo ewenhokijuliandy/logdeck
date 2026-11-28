@@ -34,7 +34,7 @@ export type StreamUpdatedPayload = {
 
 export type RenameOutcome =
   | { ok: true; meta: StreamMeta }
-  | { ok: false; status: 400 | 409; error: string }
+  | { ok: false; status: 400 | 404 | 409; error: string }
 
 export type RegistryEvent =
   | { type: 'stream:created'; meta: StreamMeta }
@@ -146,7 +146,7 @@ export class StreamRegistry {
 
   rename(id: string, requestedName: string): RenameOutcome {
     const entry = this.entries.get(id)
-    if (entry === undefined) return { ok: false, status: 400, error: 'Stream not found.' }
+    if (entry === undefined) return { ok: false, status: 404, error: 'Stream not found.' }
     const name = requestedName.trim()
     const taken = [...this.entries.values()]
       .filter((item) => item.id !== id)

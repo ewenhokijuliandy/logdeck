@@ -201,3 +201,41 @@ test('merge inspector resizes and shares its width with the stream view', async 
 
   expect(unexpectedConsole(consoleWatch.problems)).toEqual([])
 })
+
+test('merge picks up parse rule changes without a reload', async ({ page }) => {
+  const custom = '{"sev":"error","when":"2026-10-27T12:00:00.000Z","text":"custom rules apply"}'
+  const first = startPipe('mr-rules-a')
+  const second = startPipe('mr-rules-b')
+  pipes.push(first, second)
+  await first.write([line(1, 'INFO', 'alpha line')])
+  await second.write([custom])
+  await waitForStream('mr-rules-a')
+  await waitForStream('mr-rules-b')
+  await page.goto('/')
+  const consoleWatch = watchConsole(page)
+
+  await page.getByRole('button', { name: 'Merge log' }).click()
+  const view = page.locator('.view-slot:not([hidden]) .tool-view')
+  await view
+    .getByRole('button', { name: /Select streams|streams/ })
+    .first()
+    .click()
+  const selector = page.getByRole('dialog', { name: 'Select streams to merge' })
+  const boxes = selector.locator('.merge-selector-item input')
+  await boxes.nth(0).check()
+  await boxes.nth(1).check()
+  await selector.getByRole('button', { name: /^Merge \d/ }).click()
+
+  const customRow = view.locator('.merge-row').filter({ hasText: 'custom rules apply' })
+  await expect(customRow.locator('.level')).toContainText('UNKNOWN')
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Edit rules' }).click()
+  await page.getByLabel('JSON level keys').fill('sev')
+  await page.getByLabel('JSON time keys').fill('when')
+  await page.getByLabel('JSON message keys').fill('text')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+
+  await expect(customRow.locator('.level')).toContainText('ERROR')
+  expect(unexpectedConsole(consoleWatch.problems)).toEqual([])
+})

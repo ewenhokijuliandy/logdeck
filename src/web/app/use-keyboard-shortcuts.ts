@@ -1,6 +1,22 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { LogRecord } from '../../shared/types.ts'
 import { useUi } from './ui.ts'
+
+function indexOfSeq(visible: readonly LogRecord[], seq: number): number {
+  let low = 0
+  let high = visible.length - 1
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    const value = visible[mid]?.seq ?? Number.NaN
+    if (value === seq) return mid
+    if (value < seq) {
+      low = mid + 1
+      continue
+    }
+    high = mid - 1
+  }
+  return -1
+}
 
 export function nextVisibleSeq(
   visible: readonly LogRecord[],
@@ -8,7 +24,7 @@ export function nextVisibleSeq(
   step: number,
 ): number | null {
   if (visible.length === 0) return null
-  const index = currentSeq === null ? -1 : visible.findIndex((record) => record.seq === currentSeq)
+  const index = currentSeq === null ? -1 : indexOfSeq(visible, currentSeq)
   const target =
     index === -1
       ? step > 0
@@ -29,22 +45,17 @@ export type KeyboardShortcuts = {
   toggleTheme: () => void
 }
 
-export function useKeyboardShortcuts({
-  activeId,
-  visible,
-  quickOpen,
-  sheetOpen,
-  closeSheet,
-  openHelp,
-  openInspector,
-  toggleTheme,
-}: KeyboardShortcuts): void {
+export function useKeyboardShortcuts(input: KeyboardShortcuts): void {
+  const { closeSheet, openHelp, openInspector, toggleTheme } = input
   const select = useUi((state) => state.select)
-  const workspaceView = useUi((state) => state.workspaceView)
   const setWorkspaceView = useUi((state) => state.setWorkspaceView)
+  const latest = useRef(input)
+  latest.current = input
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const { activeId, visible, quickOpen, sheetOpen } = latest.current
+      const workspaceView = useUi.getState().workspaceView
       if (event.key === 'Escape' && sheetOpen) {
         closeSheet()
         return
@@ -95,17 +106,5 @@ export function useKeyboardShortcuts({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [
-    activeId,
-    closeSheet,
-    openHelp,
-    openInspector,
-    quickOpen,
-    select,
-    sheetOpen,
-    toggleTheme,
-    visible,
-    workspaceView,
-    setWorkspaceView,
-  ])
+  }, [closeSheet, openHelp, openInspector, select, toggleTheme, setWorkspaceView])
 }

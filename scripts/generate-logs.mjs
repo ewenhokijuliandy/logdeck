@@ -1,5 +1,6 @@
 const name = process.argv[2] ?? 'api'
-const interval = Math.max(50, Number(process.argv[3] ?? 500))
+const requested = Number(process.argv[3] ?? 500)
+const interval = Math.max(50, Number.isFinite(requested) ? requested : 500)
 const trace = '5b8e1f0c9a2d4e7f8b1c3d5e7a9f0b2d'
 const levels = ['INFO', 'INFO', 'INFO', 'WARN', 'DEBUG', 'ERROR']
 

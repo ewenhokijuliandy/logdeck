@@ -1,9 +1,27 @@
 const ID_LIMIT = 8
+const MIN_ID_LENGTH = 8
+const MAX_ID_LENGTH = 64
+
+const ID_KEY_FAMILIES: readonly { text: string; json: readonly string[] }[] = [
+  { text: 'trace', json: ['trace_id', 'traceId', 'trace'] },
+  { text: 'span', json: ['span_id', 'spanId', 'span'] },
+  { text: 'request', json: ['request_id', 'requestId', 'request', 'req_id', 'req'] },
+  { text: 'correlation', json: ['correlation_id', 'correlationId'] },
+  { text: 'conversation', json: ['conversation_id'] },
+  { text: 'x_request', json: ['x_request_id', 'x-request-id'] },
+]
+
+export const JSON_ID_KEYS: readonly string[] = ID_KEY_FAMILIES.flatMap((family) => family.json)
+
+const KEY_ALTERNATION = ID_KEY_FAMILIES.map((family) => family.text.replace('_', '[-_]')).join('|')
+
+const KEYED_ID_PATTERN = new RegExp(
+  `\\b(?:${KEY_ALTERNATION})[-_]?(?:id)?\\s*[=:]\\s*["']?([0-9a-zA-Z][0-9a-zA-Z_:-]{7,63})["']?`,
+  'gi',
+)
 
 const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
 const HEX32_PATTERN = /\b[0-9a-f]{32}\b/gi
-const KEYED_ID_PATTERN =
-  /\b(?:trace|span|request|correlation|conversation|x-request)[-_]?(?:id)?\s*[=:]\s*["']?([0-9a-zA-Z][0-9a-zA-Z_:-]{7,63})["']?/gi
 
 const HEX_DIGIT_FLAGS = new Uint8Array(128)
 for (const hexDigit of '0123456789abcdefABCDEF') {
@@ -26,24 +44,11 @@ function longestHexRun(text: string): number {
   return longest
 }
 
-const JSON_ID_KEYS: readonly string[] = [
-  'trace_id',
-  'traceId',
-  'trace',
-  'span_id',
-  'spanId',
-  'span',
-  'request_id',
-  'requestId',
-  'request',
-  'req_id',
-  'req',
-  'correlation_id',
-  'correlationId',
-  'x_request_id',
-  'x-request-id',
-  'conversation_id',
-]
+function acceptId(into: Map<string, string>, rawId: string): void {
+  const trimmed = rawId.trim()
+  if (trimmed.length < MIN_ID_LENGTH || trimmed.length > MAX_ID_LENGTH) return
+  into.set(trimmed.toLowerCase(), trimmed)
+}
 
 export function collectIdsFromJson(json: unknown, into: Map<string, string>): void {
   if (typeof json !== 'object' || json === null) return
@@ -52,10 +57,7 @@ export function collectIdsFromJson(json: unknown, into: Map<string, string>): vo
     if (into.size >= ID_LIMIT) return
     const raw = record[key]
     if (typeof raw !== 'string' && typeof raw !== 'number') continue
-    const rawId = String(raw).trim()
-    if (rawId.length < 8 || rawId.length > 64) continue
-    const normalizedId = rawId.toLowerCase()
-    into.set(normalizedId, rawId)
+    acceptId(into, String(raw))
   }
 }
 
@@ -64,24 +66,19 @@ export function collectIdsFromText(text: string, into: Map<string, string>): voi
     if (into.size >= ID_LIMIT) return
     const rawId = match[1]
     if (rawId === undefined) continue
-    const normalizedId = rawId.toLowerCase()
-    into.set(normalizedId, rawId)
+    acceptId(into, rawId)
   }
   const longestRun = longestHexRun(text)
-  if (text.includes('-') && longestRun >= 8) {
+  if (text.includes('-') && longestRun >= MIN_ID_LENGTH) {
     for (const match of text.matchAll(UUID_PATTERN)) {
       if (into.size >= ID_LIMIT) return
-      const rawId = match[0]
-      const normalizedId = rawId.toLowerCase()
-      into.set(normalizedId, rawId)
+      acceptId(into, match[0])
     }
   }
   if (longestRun < 32) return
   for (const match of text.matchAll(HEX32_PATTERN)) {
     if (into.size >= ID_LIMIT) return
-    const rawId = match[0]
-    const normalizedId = rawId.toLowerCase()
-    into.set(normalizedId, rawId)
+    acceptId(into, match[0])
   }
 }
 

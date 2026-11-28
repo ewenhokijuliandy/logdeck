@@ -2,13 +2,62 @@ import { DEFAULT_LEVEL_KEYS, DEFAULT_MESSAGE_KEYS, DEFAULT_TIME_KEYS } from './p
 
 const JSON_SKIP_LIMIT = 256 * 1024
 const MAX_SCAN_CHARS = 2 * 1024 * 1024
-const OPENS = new Set(['{', '['])
-const CLOSERS: Record<string, string> = { '{': '}', '[': ']' }
+const MAX_CANDIDATES = 32
 
 export type JsonSpan = {
   value: unknown
   start: number
   end: number
+}
+
+function scanSpans(text: string, budgetLimit: number): JsonSpan[] {
+  const spans: JsonSpan[] = []
+  const starts: number[] = []
+  let inString = false
+  let escaped = false
+  let budget = budgetLimit
+
+  for (let index = 0; index < text.length; index += 1) {
+    budget -= 1
+    if (budget <= 0) break
+    const character = text[index]
+
+    if (inString) {
+      if (escaped) {
+        escaped = false
+        continue
+      }
+      if (character === '\\') {
+        escaped = true
+        continue
+      }
+      if (character === '"') inString = false
+      continue
+    }
+
+    if (character === '"') {
+      inString = true
+      continue
+    }
+
+    if (character === '{' || character === '[') {
+      starts.push(index)
+      continue
+    }
+
+    if (character !== '}' && character !== ']') continue
+    const start = starts.pop()
+    if (start === undefined) continue
+    const expected = text[start] === '{' ? '}' : ']'
+    if (expected !== character) {
+      starts.length = 0
+      continue
+    }
+    spans.push({ value: null, start, end: index + 1 })
+  }
+
+  if (spans.length > 1) spans.sort((left, right) => left.start - right.start)
+  return spans
 }
 
 export function extractJson(text: string): JsonSpan | null {
@@ -21,68 +70,17 @@ export function extractJson(text: string): JsonSpan | null {
   const closableBracket = hasBracket && text.includes(']')
   if (!closableBrace && !closableBracket) return null
 
-  let budget = MAX_SCAN_CHARS
-
-  for (let index = 0; index < text.length; index += 1) {
-    if (budget <= 0) return null
-    const opener = text[index]
-    if (!OPENS.has(opener)) continue
-    if (opener === '{' && !closableBrace) continue
-    if (opener === '[' && !closableBracket) continue
-
-    const closer = CLOSERS[opener]
-    const stack: string[] = []
-    let inString = false
-    let escaped = false
-    let end = -1
-
-    let cursor = index
-    for (; cursor < text.length; cursor += 1) {
-      if (budget <= 0) return null
-      budget -= 1
-      const character = text[cursor]
-      if (inString) {
-        if (escaped) {
-          escaped = false
-          continue
-        }
-        if (character === '\\') {
-          escaped = true
-          continue
-        }
-        if (character === '"') inString = false
-        continue
-      }
-      if (character === '"') {
-        inString = true
-        continue
-      }
-      if (character === '{') {
-        stack.push('}')
-        continue
-      }
-      if (character === '[') {
-        stack.push(']')
-        continue
-      }
-      if (character !== '}' && character !== ']') continue
-      if (stack.pop() !== character) break
-      if (character === closer && stack.length === 0) {
-        end = cursor
-        break
-      }
-    }
-
-    if (end === -1) continue
-
-    const segment = text.slice(index, end + 1)
-    let value: unknown = null
+  let attempts = 0
+  for (const span of scanSpans(text, MAX_SCAN_CHARS)) {
+    if (attempts >= MAX_CANDIDATES) return null
+    attempts += 1
+    const segment = text.slice(span.start, span.end)
     try {
-      value = JSON.parse(segment)
-    } catch {
-      continue
-    }
-    if (typeof value === 'object' && value !== null) return { value, start: index, end: end + 1 }
+      const value: unknown = JSON.parse(segment)
+      if (typeof value === 'object' && value !== null) {
+        return { value, start: span.start, end: span.end }
+      }
+    } catch {}
   }
 
   return null
@@ -92,13 +90,14 @@ function scalarField(
   json: unknown,
   keys: readonly string[],
   fallback: readonly string[],
+  acceptNumbers: boolean,
 ): string | number | null {
   if (typeof json !== 'object' || json === null) return null
   const record = json as Record<string, unknown>
   const candidates = keys.length > 0 ? keys : fallback
   for (const key of candidates) {
     const raw = record[key]
-    if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+    if (acceptNumbers && typeof raw === 'number' && Number.isFinite(raw)) return raw
     if (typeof raw !== 'string') continue
     const text = raw.trim()
     if (text.length > 0) return text
@@ -110,26 +109,20 @@ export function jsonLevelValue(
   json: unknown,
   keys: readonly string[] = DEFAULT_LEVEL_KEYS,
 ): string | number | null {
-  return scalarField(json, keys, DEFAULT_LEVEL_KEYS)
+  return scalarField(json, keys, DEFAULT_LEVEL_KEYS, true)
 }
 
 export function jsonTimeValue(
   json: unknown,
   keys: readonly string[] = DEFAULT_TIME_KEYS,
 ): string | number | null {
-  return scalarField(json, keys, DEFAULT_TIME_KEYS)
+  return scalarField(json, keys, DEFAULT_TIME_KEYS, true)
 }
 
 export function jsonMessageValue(
   json: unknown,
   keys: readonly string[] = DEFAULT_MESSAGE_KEYS,
 ): string | null {
-  if (typeof json !== 'object' || json === null) return null
-  const record = json as Record<string, unknown>
-  const candidates = keys.length > 0 ? keys : DEFAULT_MESSAGE_KEYS
-  for (const key of candidates) {
-    const raw = record[key]
-    if (typeof raw === 'string' && raw.length > 0) return raw
-  }
-  return null
+  const value = scalarField(json, keys, DEFAULT_MESSAGE_KEYS, false)
+  return typeof value === 'string' ? value : null
 }

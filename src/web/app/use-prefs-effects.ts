@@ -15,7 +15,7 @@ export type PrefsEffects = {
 
 export function usePrefsEffects({ setRules }: PrefsEffectsOptions): PrefsEffects {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs())
-  const setResolvedTheme = useUi((state) => state.setTheme)
+  const setResolvedTheme = useUi((state) => state.setResolvedTheme)
 
   useEffect(() => {
     applyTheme(prefs.theme)

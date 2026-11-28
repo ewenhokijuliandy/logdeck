@@ -96,15 +96,19 @@ export class LogRing {
     this.counts = emptyLevelCounts()
   }
 
-  all(): LogRecord[] {
+  private collectFrom(startOffset: number): LogRecord[] {
     const records: LogRecord[] = []
-    for (let offset = 0; offset < this.count; offset += 1) {
+    for (let offset = startOffset; offset < this.count; offset += 1) {
       let slot = this.head + offset
       if (slot >= this.capacity) slot -= this.capacity
       const record = this.slots[slot]
       if (record !== undefined) records.push(record)
     }
     return records
+  }
+
+  all(): LogRecord[] {
+    return this.collectFrom(0)
   }
 
   sliceSince(sinceSeq: number | null): SliceResult {
@@ -119,7 +123,6 @@ export class LogRing {
     if (sinceSeq >= last) return { records: [], gap: false }
 
     const offset = sinceSeq - first + 1
-    const records = this.all().slice(offset)
-    return { records, gap: false }
+    return { records: this.collectFrom(offset), gap: false }
   }
 }

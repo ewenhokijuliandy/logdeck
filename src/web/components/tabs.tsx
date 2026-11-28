@@ -28,6 +28,7 @@ export function StreamTabs({
 
   const menu = usePopover()
   const dragId = useRef<string | null>(null)
+  const lastDropTarget = useRef<string | null>(null)
   const renameRef = useRef<HTMLInputElement | null>(null)
   const errorRef = useRef<HTMLSpanElement | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -120,16 +121,22 @@ export function StreamTabs({
               title={editing ? undefined : entry.name}
               onDragStart={(event) => {
                 dragId.current = entry.id
+                lastDropTarget.current = null
                 event.dataTransfer.effectAllowed = 'move'
               }}
               onDragEnd={() => {
                 dragId.current = null
+                lastDropTarget.current = null
               }}
               onDragOver={(event) => {
                 if (dragId.current === null) return
                 event.preventDefault()
                 const rect = event.currentTarget.getBoundingClientRect()
-                moveTab(dragId.current, entry.id, event.clientX < rect.left + rect.width / 2)
+                const before = event.clientX < rect.left + rect.width / 2
+                const target = `${entry.id}:${String(before)}`
+                if (lastDropTarget.current === target) return
+                lastDropTarget.current = target
+                moveTab(dragId.current, entry.id, before)
               }}
             >
               <div

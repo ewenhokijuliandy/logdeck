@@ -16,7 +16,7 @@ function stream(id: string, name: string): StreamEntry {
     levelCounts: emptyLevelCounts(),
     lastSeq: null,
     firstSeq: null,
-    pausedAt: null,
+    pausedSeq: null,
   }
 }
 

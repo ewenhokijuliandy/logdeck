@@ -1,16 +1,18 @@
 import type { Hono, MiddlewareHandler } from 'hono'
-import { countLevels } from '../../shared/levels.ts'
-import { createSaved, deleteSaved, listSaved, readSaved, renameSaved } from '../saved-store.ts'
+import {
+  createSaved,
+  deleteSaved,
+  listSaved,
+  readSaved,
+  renameSaved,
+  toMeta,
+} from '../saved-store.ts'
 import type { StreamRegistry } from '../stream-registry.ts'
 
 type SavedDeps = {
   registry: StreamRegistry
   stateDir: () => string | null
   bufferCap: () => number
-}
-
-function resolveStateDir(deps: SavedDeps): string | null {
-  return deps.stateDir()
 }
 
 async function readJsonBody(context: {
@@ -27,13 +29,13 @@ async function readJsonBody(context: {
 
 export function registerSavedRoutes(app: Hono, deps: SavedDeps, guard: MiddlewareHandler): void {
   app.get('/api/saved', guard, async (context) => {
-    const stateDir = resolveStateDir(deps)
+    const stateDir = deps.stateDir()
     if (stateDir === null) return context.text('saved logs need a state directory', 503)
     return context.json(await listSaved(stateDir))
   })
 
   app.get('/api/saved/:id', guard, async (context) => {
-    const stateDir = resolveStateDir(deps)
+    const stateDir = deps.stateDir()
     if (stateDir === null) return context.text('saved logs need a state directory', 503)
     const envelope = await readSaved(stateDir, context.req.param('id'))
     if (envelope === null) return context.text('saved log not found', 404)
@@ -41,6 +43,8 @@ export function registerSavedRoutes(app: Hono, deps: SavedDeps, guard: Middlewar
   })
 
   app.post('/api/saved', guard, async (context) => {
+    const stateDir = deps.stateDir()
+    if (stateDir === null) return context.text('saved logs need a state directory', 503)
     const body = await readJsonBody(context)
     if (body === null) return context.text('invalid body', 400)
     const streamId = typeof body.streamId === 'string' ? body.streamId : null
@@ -52,8 +56,6 @@ export function registerSavedRoutes(app: Hono, deps: SavedDeps, guard: Middlewar
     if (rows.length === 0) return context.text('stream has no lines to save', 409)
     const name = typeof body.name === 'string' ? body.name : entry.name
     const zone = body.zone === 'local' ? 'local' : 'utc'
-    const stateDir = resolveStateDir(deps)
-    if (stateDir === null) return context.text('saved logs need a state directory', 503)
     const envelope = await createSaved(stateDir, {
       name,
       streamName: entry.name,
@@ -62,31 +64,14 @@ export function registerSavedRoutes(app: Hono, deps: SavedDeps, guard: Middlewar
       rows,
       bufferCap: deps.bufferCap(),
     })
-    const levels = countLevels(envelope.rows)
-    return context.json(
-      {
-        id: envelope.id,
-        name: envelope.name,
-        streamName: envelope.streamName,
-        savedAt: envelope.savedAt,
-        rowCount: envelope.rowCount,
-        counts: {
-          error: levels.fatal + levels.error,
-          warn: levels.warn,
-          info: levels.info,
-          debug: levels.debug + levels.trace,
-          unknown: levels.unknown,
-        },
-      },
-      201,
-    )
+    return context.json(toMeta(envelope), 201)
   })
 
   app.patch('/api/saved/:id', guard, async (context) => {
     const body = await readJsonBody(context)
     if (body === null) return context.text('invalid body', 400)
     if (typeof body.name !== 'string') return context.text('name is required', 400)
-    const stateDir = resolveStateDir(deps)
+    const stateDir = deps.stateDir()
     if (stateDir === null) return context.text('saved logs need a state directory', 503)
     const meta = await renameSaved(stateDir, context.req.param('id'), body.name)
     if (meta === null) return context.text('saved log not found', 404)
@@ -94,7 +79,7 @@ export function registerSavedRoutes(app: Hono, deps: SavedDeps, guard: Middlewar
   })
 
   app.delete('/api/saved/:id', guard, async (context) => {
-    const stateDir = resolveStateDir(deps)
+    const stateDir = deps.stateDir()
     if (stateDir === null) return context.text('saved logs need a state directory', 503)
     const removed = await deleteSaved(stateDir, context.req.param('id'))
     if (!removed) return context.text('saved log not found', 404)

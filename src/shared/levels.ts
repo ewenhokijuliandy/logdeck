@@ -1,6 +1,7 @@
 import type { LogLevel } from './types.ts'
 
 const LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'unknown'] as const
+const DIGITS_ONLY = /^\d+$/
 export const LEVEL_ORDER = LEVELS as readonly LogLevel[]
 
 export const PINO_LEVEL_BANDS: Readonly<Record<string, LogLevel | undefined>> = {
@@ -33,7 +34,7 @@ export function levelFromNumeric(
   bands: Readonly<Record<string, LogLevel | undefined>> = AUTO_LEVEL_BANDS,
 ): LogLevel | null {
   const text = typeof value === 'number' ? String(value) : value.trim()
-  if (!/^\d+$/.test(text)) return null
+  if (!DIGITS_ONLY.test(text)) return null
   return bands[text] ?? null
 }
 
@@ -99,5 +100,11 @@ export function copyCounts(counts: LevelCounts): LevelCounts {
 export function countForChip(counts: LevelCounts, chip: LevelChipKey): number {
   let total = 0
   for (const level of LEVEL_ORDER) if (chipShowsLevel(chip, level)) total += counts[level]
+  return total
+}
+
+export function levelCountTotal(counts: LevelCounts): number {
+  let total = 0
+  for (const level of LEVEL_ORDER) total += counts[level]
   return total
 }

@@ -60,14 +60,11 @@ export function tokenizeGql(source: string): RawToken[] {
   return tokens
 }
 
-export const GQL_LINE_PATTERN =
-  /(?<block>"""[\s\S]*?""")|(?<string>"(?:\\.|[^"\\])*")|(?<comment>#[^\n]*)|(?<spread>\.\.\.)|(?<variable>\$[A-Za-z_][A-Za-z0-9_]*)|(?<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(?<name>[A-Za-z_][A-Za-z0-9_]*)|(?<punct>[!{}()[\]@:=|&,])/g
-
 export function gqlLineTokens(line: string): GqlToken[] {
   if (line.length === 0) return []
   const tokens: GqlToken[] = []
   let cursor = 0
-  for (const match of line.matchAll(GQL_LINE_PATTERN)) {
+  for (const match of line.matchAll(GQL_TOKEN)) {
     const index = match.index ?? 0
     if (index > cursor) tokens.push({ text: line.slice(cursor, index), kind: 'plain' })
     cursor = index + match[0].length

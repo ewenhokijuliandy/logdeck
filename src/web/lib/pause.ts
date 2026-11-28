@@ -16,13 +16,13 @@ function firstIndexAfter(records: readonly Sequenced[], boundary: number): numbe
 
 export function frozenRecords<T extends Sequenced>(
   records: readonly T[],
-  pausedAt: number | null,
+  pausedSeq: number | null,
 ): readonly T[] {
-  if (pausedAt === null) return records
-  return records.slice(0, firstIndexAfter(records, pausedAt))
+  if (pausedSeq === null) return records
+  return records.slice(0, firstIndexAfter(records, pausedSeq))
 }
 
-export function pendingCount(records: readonly Sequenced[], pausedAt: number | null): number {
-  if (pausedAt === null) return 0
-  return records.length - firstIndexAfter(records, pausedAt)
+export function pendingCount(records: readonly Sequenced[], pausedSeq: number | null): number {
+  if (pausedSeq === null) return 0
+  return records.length - firstIndexAfter(records, pausedSeq)
 }

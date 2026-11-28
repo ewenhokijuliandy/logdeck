@@ -160,19 +160,19 @@ describe('escaped and wrapped GraphQL', () => {
 
 describe('literal backslash escapes', () => {
   test('turns literal backslash-n into real line breaks', () => {
-    const result = formatGql('query pfmSetting {\\npfmSetting {\\n__typename\\n}\\n}')
+    const result = formatGql('query setting {\\nsetting {\\n__typename\\n}\\n}')
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.decoded).toBe(true)
-    expect(result.text).toBe('query pfmSetting {\n  pfmSetting {\n    __typename\n  }\n}')
+    expect(result.text).toBe('query setting {\n  setting {\n    __typename\n  }\n}')
   })
 
   test('turns literal backslash-t into indentation', () => {
-    const result = formatGql('query {\\n\\tpfmSetting {\\n\\t\\tid\\n\\t}\\n}')
+    const result = formatGql('query {\\n\\tsetting {\\n\\t\\tid\\n\\t}\\n}')
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.decoded).toBe(true)
-    expect(result.text).toBe('query {\n  pfmSetting {\n    id\n  }\n}')
+    expect(result.text).toBe('query {\n  setting {\n    id\n  }\n}')
   })
 
   test('never rewrites an escape inside a string literal', () => {

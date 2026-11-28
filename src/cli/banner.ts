@@ -26,7 +26,7 @@ function separator(unicode: boolean): string {
 export function formatStreamBanner(options: BannerOptions): string[] {
   const url = `http://127.0.0.1:${String(options.port)}`
   const badge = mark(options.unicode, options.color)
-  const stop = `Ctrl+C stop${separator(options.unicode)}logdeck stop all`
+  const stop = `Ctrl+C stop${separator(options.unicode)}logdeck stop`
 
   if (options.columns < NARROW_COLUMNS) {
     return [`${badge} logdeck  ${options.name}`, `  ${url}`, `  ${stop}`]
@@ -37,7 +37,7 @@ export function formatStreamBanner(options: BannerOptions): string[] {
     `${badge} logdeck  ${options.name}`,
     `  streaming   ${url}`,
     `  daemon      ${daemon} on port ${String(options.port)}`,
-    `  stop        Ctrl+C this stream${separator(options.unicode)}logdeck stop all`,
+    `  stop        Ctrl+C this stream${separator(options.unicode)}logdeck stop`,
   ]
 }
 

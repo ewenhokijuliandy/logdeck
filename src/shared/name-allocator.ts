@@ -1,3 +1,10 @@
+function probeUniqueName(taken: ReadonlySet<string>, base: string, startSuffix: number): string {
+  if (!taken.has(base)) return base
+  let suffix = startSuffix
+  while (taken.has(`${base}-${String(suffix)}`)) suffix += 1
+  return `${base}-${String(suffix)}`
+}
+
 export function allocateStreamName(existing: readonly string[], prefix = 'log-viewer'): string {
   const taken = new Set(existing)
   let suffix = 1
@@ -6,9 +13,5 @@ export function allocateStreamName(existing: readonly string[], prefix = 'log-vi
 }
 
 export function uniqueStreamName(existing: readonly string[], preferred: string): string {
-  const taken = new Set(existing)
-  if (!taken.has(preferred)) return preferred
-  let suffix = 2
-  while (taken.has(`${preferred}-${String(suffix)}`)) suffix += 1
-  return `${preferred}-${String(suffix)}`
+  return probeUniqueName(new Set(existing), preferred, 2)
 }

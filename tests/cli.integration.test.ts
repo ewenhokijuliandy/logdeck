@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
-import { existsSync, openSync, rmSync } from 'node:fs'
+import { existsSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -319,6 +319,22 @@ describe('logdeck cli', () => {
 
     const streamExit = await collect(cli)
     expect(streamExit.code).toBe(0)
+  })
+
+  test('a daemon killed mid-pipe exits non-zero', async () => {
+    const port = await pickDaemonPort()
+    const cli = spawnCli([`--port=${String(port)}`, '--name=doomed'])
+
+    const [entry] = await streamMeta(port, 1)
+    cli.stdin.write(makeLines(5))
+    await waitForDepth(port, entry.id, 5)
+
+    const raw = JSON.parse(readFileSync(pidFileFor(port), 'utf8')) as { pid: number }
+    process.kill(raw.pid, 'SIGKILL')
+
+    cli.stdin.write(makeLines(5))
+    const exit = await collect(cli)
+    expect(exit.code).not.toBe(0)
   })
 
   test('SIGINT stops the stream with records intact', async () => {

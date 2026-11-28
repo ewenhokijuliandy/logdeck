@@ -3,7 +3,7 @@ import type { LogRecord } from '../../shared/types.ts'
 import { INSPECTOR_MAX_WIDTH, INSPECTOR_MIN_WIDTH } from '../app/prefs.ts'
 import { useUi } from '../app/ui.ts'
 import type { Zone } from '../lib/format-time.ts'
-import { formatNumber, formatTime } from '../lib/format-time.ts'
+import { formatNumber, formatTime, shortId } from '../lib/format-time.ts'
 import { jsonTokens, prettyJson } from '../lib/json-pretty.ts'
 import { copyValueText, jsonEntries } from '../lib/json-value.ts'
 import { useCopyFeedback } from '../lib/use-copy-feedback.ts'
@@ -45,15 +45,11 @@ export function Inspector({
     return [{ key: 'stream', value: source }, ...parsed]
   }, [parsed, source])
 
-  const tokens = useMemo(
-    () => (record === null || record.json === null ? [] : jsonTokens(record.json)),
-    [record],
-  )
+  const jsonBody = record === null ? null : record.json
+  const tokens = useMemo(() => (jsonBody === null ? [] : jsonTokens(jsonBody)), [jsonBody])
+  const jsonRoot = useMemo(() => (jsonBody === null ? [] : jsonEntries(jsonBody)), [jsonBody])
 
   if (record === null) return null
-
-  const jsonBody = record.json
-  const jsonRoot = jsonBody === null ? [] : jsonEntries(jsonBody)
 
   function setTreeOpen(open: boolean): void {
     const tree = treeRef.current
@@ -73,7 +69,7 @@ export function Inspector({
           <h2>{`Line ${formatNumber(record.seq)}`}</h2>
           <p className="inspector-meta">
             {record.ids.length > 0
-              ? record.ids.map((id) => short(id)).join(' · ')
+              ? record.ids.map((id) => shortId(id)).join(' · ')
               : formatTime(record.ts, zone)}
           </p>
         </div>
@@ -214,7 +210,7 @@ export function Inspector({
                 title={`Isolate trace ${id}`}
                 onClick={() => setIsolate(id)}
               >
-                {short(id)}
+                {shortId(id)}
               </button>
             ))}
           </div>
@@ -253,10 +249,6 @@ export type InspectorProps = {
 function jsonCopyText(record: LogRecord): string {
   if (record.json === null) return record.raw
   return JSON.stringify(record.json, null, 2)
-}
-
-function short(value: string): string {
-  return value.slice(0, 8)
 }
 
 function InspectorField({ label, value }: { label: string; value: string }) {

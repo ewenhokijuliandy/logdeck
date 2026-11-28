@@ -38,7 +38,7 @@ export function useVisibleRecords(
 ): LogRecord[] {
   return useMemo(() => {
     if (active === null) return []
-    const frozen = frozenRecords(derivedRecords, active.pausedAt)
+    const frozen = frozenRecords(derivedRecords, active.pausedSeq)
     return orderRecords(visibleRecords(frozen, filter, isolateTrace), sort)
   }, [active, derivedRecords, filter, isolateTrace, sort])
 }
@@ -64,6 +64,14 @@ export function useQuickStartAdvance(
   }, [zeroStreams, screen, setScreen])
 }
 
+export function useRecordIndex(records: readonly LogRecord[]): Map<number, LogRecord> {
+  return useMemo(() => {
+    const index = new Map<number, LogRecord>()
+    for (const record of records) index.set(record.seq, record)
+    return index
+  }, [records])
+}
+
 export function useSelectionSync(
   active: StreamEntry | null,
   derivedRecords: readonly LogRecord[],
@@ -72,10 +80,11 @@ export function useSelectionSync(
   useEffect(() => {
     if (active === null) return
     const current = useUi.getState().selectedSeq[active.id]
+    const last = derivedRecords[derivedRecords.length - 1]
     const stillSelected =
       current !== undefined &&
       current !== null &&
-      derivedRecords.some((record) => record.seq === current)
+      (current === (last?.seq ?? null) || derivedRecords.some((record) => record.seq === current))
     if (stillSelected) return
     const newest = derivedRecords.length > 0 ? derivedRecords[derivedRecords.length - 1] : null
     select(active.id, newest?.seq ?? null)

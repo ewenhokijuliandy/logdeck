@@ -49,25 +49,30 @@ export function createPreset(
 }
 
 export function loadPresets(storage: PresetStorage): Preset[] {
+  const read = readPresets(storage)
+  if (read.pruned) savePresets(storage, read.presets)
+  return read.presets
+}
+
+export function readPresets(storage: PresetStorage): { presets: Preset[]; pruned: boolean } {
   let raw: string | null
   try {
     raw = storage.getItem(PRESETS_KEY)
   } catch {
     raw = null
   }
-  if (raw === null) return []
+  if (raw === null) return { presets: [], pruned: false }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
+    if (!Array.isArray(parsed)) return { presets: [], pruned: false }
     const presets: Preset[] = []
     for (const entry of parsed) {
       const preset = normalizePreset(entry)
       if (preset !== null && !RETIRED_SEED_IDS.has(preset.id)) presets.push(preset)
     }
-    if (presets.length !== parsed.length) savePresets(storage, presets)
-    return presets
+    return { presets, pruned: presets.length !== parsed.length }
   } catch {
-    return []
+    return { presets: [], pruned: false }
   }
 }
 

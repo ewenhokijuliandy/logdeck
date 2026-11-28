@@ -274,21 +274,21 @@ function numberText(value: number | null): string {
   return value === null ? '' : String(value)
 }
 
-function textText(value: string | null): string {
+function emptyIfNull(value: string | null): string {
   return value === null ? '' : value
 }
 
 function formatRow(row: DiffRow): string {
   if (row.kind === 'changed') {
-    return `~ ${numberText(row.leftNo)} ${textText(row.leftText)} -> ${textText(row.rightText)}`
+    return `~ ${numberText(row.leftNo)} ${emptyIfNull(row.leftText)} -> ${emptyIfNull(row.rightText)}`
   }
   if (row.kind === 'removed') {
-    return `- ${numberText(row.leftNo)} ${textText(row.leftText)}`
+    return `- ${numberText(row.leftNo)} ${emptyIfNull(row.leftText)}`
   }
   if (row.kind === 'added') {
-    return `+ ${numberText(row.rightNo)} ${textText(row.rightText)}`
+    return `+ ${numberText(row.rightNo)} ${emptyIfNull(row.rightText)}`
   }
-  return `  ${numberText(row.leftNo)} ${textText(row.leftText)}`
+  return `  ${numberText(row.leftNo)} ${emptyIfNull(row.leftText)}`
 }
 
 export function diffRowsToText(rows: readonly DiffRow[]): string {

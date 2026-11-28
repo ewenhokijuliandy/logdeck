@@ -9,6 +9,7 @@ export function connectIngestSocket(url: string, timeoutMs: number): Promise<Web
     const ingestSocket = new WebSocket(url)
     let opened = false
     const connectTimeout = setTimeout(() => {
+      if (!opened) ingestSocket.close()
       reject(new Error(`daemon did not accept the stream on port ${ingestPort(url)}`))
     }, timeoutMs)
 

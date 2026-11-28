@@ -69,11 +69,11 @@ describe('prettifyJsonText', () => {
 
 describe('escaped and double-encoded JSON', () => {
   const escaped =
-    '{\\"inputCommonServDtls\\":{\\"inpF01\\":\\"PRM000_3M\\",\\"inpArrDtls\\":[{\\"inpArrF02\\":\\"AUTH\\"}]}}'
+    '{\\"data\\":{\\"promo\\":\\"PROMO\\",\\"arr\\":[{\\"type\\":\\"USER\\"}]}}'
   const object = {
-    inputCommonServDtls: {
-      inpF01: 'PRM000_3M',
-      inpArrDtls: [{ inpArrF02: 'AUTH' }],
+    data: {
+      promo: 'PROMO',
+      arr: [{ type: 'USER' }],
     },
   }
 
@@ -83,7 +83,7 @@ describe('escaped and double-encoded JSON', () => {
     if (!result.ok) return
     expect(result.decoded).toBe(true)
     expect(JSON.parse(result.text)).toEqual(object)
-    expect(result.text).toContain('\n  "inputCommonServDtls": {')
+    expect(result.text).toContain('\n  "data": {')
   })
 
   test('unwraps JSON embedded as a JSON string', () => {

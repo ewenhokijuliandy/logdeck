@@ -41,7 +41,7 @@ function entry(id: string, name: string, records: LogRecord[]): StreamEntry {
     levelCounts: countLevels(records),
     lastSeq: records.length > 0 ? (records[records.length - 1]?.seq ?? null) : null,
     firstSeq: records.length > 0 ? (records[0]?.seq ?? null) : null,
-    pausedAt: null,
+    pausedSeq: null,
   }
 }
 

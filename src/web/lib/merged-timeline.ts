@@ -1,13 +1,10 @@
-import { chipShowsRecord } from '../../shared/levels.ts'
 import type { ParseRules } from '../../shared/parse-rules.ts'
 import type { LogRecord } from '../../shared/types.ts'
 import type { StreamEntry } from '../app/stream-entry.ts'
 import {
-  bufferNow,
-  compileSearch,
   type FilterState,
-  filterError,
-  rangeWindow,
+  prepareFilter,
+  recordMatches,
   type SortKey,
   searchTextOf,
 } from './filters.ts'
@@ -63,6 +60,15 @@ export function mergeStreamRecords(
   return { rows, truncated: ordered.length > cap }
 }
 
+function newestRowTs(rows: readonly MergedRow[]): number {
+  let newest = 0
+  for (const row of rows) {
+    const ts = row.record.ts
+    if (ts !== null && ts > newest) newest = ts
+  }
+  return newest
+}
+
 function mergedHaystack(row: MergedRow): string {
   return `${row.streamName.toLowerCase()} ${searchTextOf(row.record)}`
 }
@@ -78,19 +84,11 @@ export function visibleMergedRows(
   isolateTrace: string | null,
   sort: SortKey,
 ): MergedRow[] {
-  if (filterError(filter) !== null) return []
-  const matcher = compileSearch(filter)
-  const window = rangeWindow(filter, bufferNow(rows.map((row) => row.record)))
+  const context = prepareFilter(filter, isolateTrace, newestRowTs(rows))
+  if (context.error) return []
   const result: MergedRow[] = []
   for (const row of rows) {
-    if (isolateTrace !== null && !row.record.ids.includes(isolateTrace)) continue
-    if (!chipShowsRecord(filter.chips, row.record.level)) continue
-    if (filter.range !== 'all') {
-      if (row.record.ts === null) continue
-      if (window !== null && row.record.ts < window.floor) continue
-      if (window !== null && row.record.ts > window.ceiling) continue
-    }
-    if (matcher !== null && !matcher.test(mergedHaystack(row))) continue
+    if (!recordMatches(row.record, context, mergedHaystack(row))) continue
     result.push(row)
   }
   return orderMergedRows(result, sort)

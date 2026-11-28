@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { countLevels } from '../../shared/levels.ts'
 import type {
   LogLevel,
   LogRecord,
@@ -6,7 +7,7 @@ import type {
   StreamSnapshot,
   StreamStatus,
 } from '../../shared/types.ts'
-import { createEmptyEntry, type StreamEntry } from './stream-entry.ts'
+import { createEmptyEntry, type StreamEntry, trimEntryToCap } from './stream-entry.ts'
 import {
   addStreamEntry,
   appendRecords,
@@ -56,6 +57,7 @@ function entry(id: string, records: LogRecord[] = []): StreamEntry {
     ...base,
     records,
     lineCount: records.length,
+    levelCounts: countLevels(records),
     lastSeq: records.length > 0 ? (records[records.length - 1]?.seq ?? null) : null,
     firstSeq: records[0]?.seq ?? null,
   }
@@ -125,7 +127,7 @@ describe('clearRecords', () => {
   test('empties the buffer but keeps the sequence bounds', () => {
     const start = entry('a', [record(1), record(2), record(3)])
     start.dropped = 8
-    start.pausedAt = 2
+    start.pausedSeq = 2
     const next = clearRecords(start)
     expect(next.records).toEqual([])
     expect(next.lineCount).toBe(0)
@@ -133,7 +135,7 @@ describe('clearRecords', () => {
     expect(next.levelCounts.info).toBe(0)
     expect(next.firstSeq).toBe(start.firstSeq)
     expect(next.lastSeq).toBe(start.lastSeq)
-    expect(next.pausedAt).toBeNull()
+    expect(next.pausedSeq).toBeNull()
   })
 })
 
@@ -179,6 +181,18 @@ describe('moveStreamOrder', () => {
   test('ignores unknown ids', () => {
     expect(moveStreamOrder(['a', 'b'], 'x', 'a', true)).toBeNull()
     expect(moveStreamOrder(['a', 'b'], 'a', 'y', true)).toBeNull()
+  })
+})
+
+describe('moveStreamOrder no-ops', () => {
+  test('returns null when the order would not change', () => {
+    const ids = ['a', 'b', 'c']
+    expect(moveStreamOrder(ids, 'a', 'b', true)).toBeNull()
+    expect(moveStreamOrder(ids, 'b', 'c', true)).toBeNull()
+  })
+
+  test('returns the new order when a move actually applies', () => {
+    expect(moveStreamOrder(['a', 'b', 'c'], 'c', 'a', true)).toEqual(['c', 'a', 'b'])
   })
 })
 
@@ -253,25 +267,25 @@ describe('createManualEntry', () => {
 describe('applyPaused', () => {
   test('clears the pause boundary when unpausing', () => {
     const start = entry('a', [record(1)])
-    start.pausedAt = 1
-    expect(applyPaused(start, false).pausedAt).toBeNull()
+    start.pausedSeq = 1
+    expect(applyPaused(start, false).pausedSeq).toBeNull()
   })
 
   test('does not move an existing pause boundary', () => {
     const start = entry('a', [record(1), record(2)])
-    start.pausedAt = 1
+    start.pausedSeq = 1
     expect(applyPaused(start, true)).toBe(start)
   })
 
   test('freezes at the newest sequence when pausing', () => {
     const start = entry('a', [record(1), record(2)])
-    expect(applyPaused(start, true).pausedAt).toBe(2)
+    expect(applyPaused(start, true).pausedSeq).toBe(2)
   })
 
   test('falls back to the last record sequence', () => {
     const start = entry('a', [record(4)])
     start.lastSeq = null
-    expect(applyPaused(start, true).pausedAt).toBe(4)
+    expect(applyPaused(start, true).pausedSeq).toBe(4)
   })
 })
 
@@ -284,5 +298,59 @@ describe('orderByStoredIds', () => {
   test('ignores stored ids that no longer exist', () => {
     const streams = [entry('a')]
     expect(orderByStoredIds(streams, ['gone', 'a']).map((item) => item.id)).toEqual(['a'])
+  })
+})
+
+describe('incremental counts', () => {
+  test('appending keeps counts accurate without a full recount', () => {
+    const start = entry('a', [record(1, 'info'), record(2, 'error')])
+    const next = appendRecords(start, [record(3, 'warn'), record(4, 'fatal')], undefined, CAP)
+    expect(next.levelCounts).toEqual({
+      fatal: 1,
+      error: 1,
+      warn: 1,
+      info: 1,
+      debug: 0,
+      trace: 0,
+      unknown: 0,
+    })
+  })
+
+  test('a stale batch leaves the entry untouched', () => {
+    const start = entry('a', [record(5, 'info'), record(6, 'info')])
+    const next = appendRecords(start, [record(2, 'error')], undefined, CAP)
+    expect(next).toBe(start)
+  })
+
+  test('trimming to the cap subtracts the evicted levels', () => {
+    const start = entry('a', [record(1, 'error'), record(2, 'info'), record(3, 'info')])
+    const next = appendRecords(start, [record(4, 'info')], undefined, 2)
+    expect(next.records.map((item) => item.seq)).toEqual([3, 4])
+    expect(next.levelCounts.error).toBe(0)
+    expect(next.levelCounts.info).toBe(2)
+  })
+
+  test('an older snapshot never moves lastSeq backwards', () => {
+    const start = entry('a', [record(8, 'info'), record(9, 'info')])
+    const next = applySnapshot(start, snapshot([record(2, 'error'), record(3, 'error')]), CAP)
+    expect(next.lastSeq).toBe(9)
+    expect(next.records.map((item) => item.seq)).toEqual([8, 9])
+    expect(next.levelCounts.error).toBe(0)
+  })
+})
+
+describe('trimEntryToCap', () => {
+  test('recomputes counts from the evicted head', () => {
+    const start = entry('a', [record(1, 'error'), record(2, 'info'), record(3, 'info')])
+    const trimmed = trimEntryToCap(start, 2)
+    expect(trimmed.records.map((item) => item.seq)).toEqual([2, 3])
+    expect(trimmed.levelCounts.error).toBe(0)
+    expect(trimmed.firstSeq).toBe(2)
+    expect(trimmed.lineCount).toBe(2)
+  })
+
+  test('returns the same entry when it already fits', () => {
+    const start = entry('a', [record(1)])
+    expect(trimEntryToCap(start, 10)).toBe(start)
   })
 })

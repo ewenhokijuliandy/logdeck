@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react'
-import { useUi } from '../app/ui.ts'
+import { useMemo, useState } from 'react'
 import { type PrettifyIndent, prettifyJsonText } from '../lib/json-format.ts'
 import { useCopyFeedback } from '../lib/use-copy-feedback.ts'
 import { Segment } from './dialog-frame.tsx'
@@ -19,13 +18,7 @@ export function PrettyView() {
   const [mode, setMode] = useState<'pretty' | 'minify'>('pretty')
   const [sortKeys, setSortKeys] = useState(false)
   const { copied, copy } = useCopyFeedback()
-  const setPrettyStats = useUi((state) => state.setPrettyStats)
-
-  const outputLines = output === '' ? 0 : output.split('\n').length
-
-  useEffect(() => {
-    setPrettyStats({ lines: outputLines })
-  }, [outputLines, setPrettyStats])
+  const outputLines = useMemo(() => (output === '' ? 0 : output.split('\n').length), [output])
 
   function options(pretty: boolean, spaces: PrettifyIndent, sorted: boolean) {
     return { indent: spaces, minify: !pretty, sortKeys: sorted }

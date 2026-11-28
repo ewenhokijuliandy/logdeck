@@ -1,7 +1,7 @@
 import type { ParseRules } from '../../shared/parse-rules.ts'
 import type { LogRecord } from '../../shared/types.ts'
 import type { Prefs } from '../app/prefs.ts'
-import type { StreamEntry } from '../app/store.ts'
+import { inactiveStreamsOf, type StreamEntry } from '../app/store.ts'
 import { formatNumber } from '../lib/format-time.ts'
 
 export type SheetName = 'settings' | 'help' | 'manual' | 'rules' | 'more' | null
@@ -226,10 +226,6 @@ export function buildSheets(input: SheetsInput): SheetsModel {
       onClose: input.onClosePdf,
     },
   }
-}
-
-export function inactiveStreamsOf(streams: readonly StreamEntry[]): StreamEntry[] {
-  return streams.filter((entry) => entry.kind === 'pipe' && entry.status === 'stopped')
 }
 
 export function closeInactiveTitle(streams: readonly StreamEntry[]): string {

@@ -55,7 +55,7 @@ On a TTY the stream banner is four lines (three below 62 columns; ASCII `|`/`-` 
 ▌ logdeck  api
   streaming   http://127.0.0.1:3333
   daemon      already running on port 3333
-  stop        Ctrl+C this stream  ·  logdeck stop all
+  stop        Ctrl+C this stream  ·  logdeck stop
 ```
 
 The end summary is unchanged:

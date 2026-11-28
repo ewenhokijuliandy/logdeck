@@ -1,6 +1,6 @@
 import { DialogFrame } from './dialog-frame.tsx'
 
-export type SheetIntroProps = {
+export type ConfirmDialogProps = {
   open: boolean
   title: string
   body: string
@@ -18,7 +18,7 @@ export function ConfirmDialog({
   cancelLabel,
   onConfirm,
   onCancel,
-}: SheetIntroProps) {
+}: ConfirmDialogProps) {
   return (
     <DialogFrame open={open} label={title} onClose={onCancel}>
       <h2>{title}</h2>

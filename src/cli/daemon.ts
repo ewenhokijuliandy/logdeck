@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { startServer } from '../server/index.ts'
 import { type PidFilePayload, readPidFile, removePidFile, writePidFile } from '../server/pidfile.ts'
 import { readVersion } from '../server/version.ts'
+import { sleep } from './sleep.ts'
 
 export const DEFAULT_PORT = 3333
 export const DEFAULT_STATE_DIR = join(homedir(), '.logdeck')
@@ -19,20 +20,33 @@ export type HealthPayload = {
   port: number
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-export async function probeHealth(port: number): Promise<HealthPayload | null> {
+async function probeJson(port: number, path: string): Promise<unknown> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     })
     if (!response.ok) return null
-    return (await response.json()) as HealthPayload
+    return await response.json()
   } catch {
     return null
   }
+}
+
+function isHealthPayload(value: unknown): value is HealthPayload {
+  if (value === null || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return (
+    record.ok === true &&
+    typeof record.pid === 'number' &&
+    typeof record.version === 'string' &&
+    typeof record.startedAt === 'number' &&
+    typeof record.port === 'number'
+  )
+}
+
+export async function probeHealth(port: number): Promise<HealthPayload | null> {
+  const payload = await probeJson(port, '/api/health')
+  return isHealthPayload(payload) ? payload : null
 }
 
 export function cliScriptPath(): string {
@@ -57,7 +71,12 @@ export async function ensureDaemon(
     process.stderr.write(
       `logdeck: restarting the daemon on port ${port} (v${existing.version} -> v${ours})\n`,
     )
-    await stopDaemon(port, DEFAULT_STATE_DIR).catch(() => undefined)
+    try {
+      await stopDaemon(port, DEFAULT_STATE_DIR)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(`could not restart the daemon on port ${port}: ${detail}`)
+    }
   }
 
   const daemonArgs = [cliScriptPath(), '__daemon', `--port=${String(port)}`]
@@ -70,7 +89,7 @@ export async function ensureDaemon(
   const deadline = Date.now() + READY_WAIT_MS
   for (;;) {
     const health = await probeHealth(port)
-    if (health !== null) return { health, started: true }
+    if (health !== null && health.version === readVersion()) return { health, started: true }
     if (Date.now() > deadline) {
       throw new Error(
         `daemon failed to start on port ${port} — is another process holding the port?`,
@@ -103,7 +122,10 @@ export async function stopDaemon(port: number, stateDir: string): Promise<void> 
     throw new Error(`no logdeck daemon on port ${port}`)
   }
 
-  const response = await fetch(`http://127.0.0.1:${port}/api/shutdown`, { method: 'POST' })
+  const response = await fetch(`http://127.0.0.1:${port}/api/shutdown`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  })
   if (!response.ok) throw new Error(`shutdown failed with HTTP ${String(response.status)}`)
 
   for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -111,6 +133,7 @@ export async function stopDaemon(port: number, stateDir: string): Promise<void> 
     if (stillUp === null) return
     await sleep(50)
   }
+  throw new Error(`daemon on port ${port} did not stop`)
 }
 
 export async function runDaemon(

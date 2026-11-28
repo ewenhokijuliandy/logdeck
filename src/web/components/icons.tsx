@@ -17,11 +17,9 @@ const SPRITE_SYMBOLS: readonly string[] = [
   'copy',
   'isolate',
   'list',
-  'panel',
   'settings',
   'help',
   'bookmark',
-  'print',
   'file',
   'retry',
   'check',
@@ -243,19 +241,6 @@ export function Sprite() {
           fill="none"
         />
       </symbol>
-      <symbol id="i-panel" viewBox="0 0 16 16">
-        <rect
-          x="2.5"
-          y="3"
-          width="11"
-          height="10"
-          rx="1.5"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          fill="none"
-        />
-        <path d="M9.5 3v10" stroke="currentColor" strokeWidth="1.5" fill="none" />
-      </symbol>
       <symbol id="i-settings" viewBox="0 0 16 16">
         <path
           d="M2.5 4.5h2.2M8.3 4.5h5.2M2.5 8h5.2M11.7 8h1.8M2.5 11.5h2.2M8.3 11.5h5.2"
@@ -281,15 +266,6 @@ export function Sprite() {
       <symbol id="i-bookmark" viewBox="0 0 16 16">
         <path
           d="M4.5 2.8h7v10.4L8 10.6l-3.5 2.6V2.8Z"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          fill="none"
-        />
-      </symbol>
-      <symbol id="i-print" viewBox="0 0 16 16">
-        <path
-          d="M4.5 6V2.8h7V6M4.5 11.5h-1v-4h9v4h-1M4.5 9.5h7v3.7h-7V9.5Z"
           stroke="currentColor"
           strokeWidth="1.5"
           strokeLinejoin="round"

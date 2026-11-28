@@ -15,7 +15,7 @@ describe('formatStreamBanner', () => {
       '▌ logdeck  api',
       '  streaming   http://127.0.0.1:3333',
       '  daemon      already running on port 3333',
-      '  stop        Ctrl+C this stream  ·  logdeck stop all',
+      '  stop        Ctrl+C this stream  ·  logdeck stop',
     ])
   })
 
@@ -29,7 +29,7 @@ describe('formatStreamBanner', () => {
       '| logdeck  api',
       '  streaming   http://127.0.0.1:3333',
       '  daemon      started on port 3333',
-      '  stop        Ctrl+C this stream  -  logdeck stop all',
+      '  stop        Ctrl+C this stream  -  logdeck stop',
     ])
   })
 
@@ -37,7 +37,7 @@ describe('formatStreamBanner', () => {
     expect(formatStreamBanner({ ...base, daemonState: 'running', columns: 61 })).toEqual([
       '▌ logdeck  api',
       '  http://127.0.0.1:3333',
-      '  Ctrl+C stop  ·  logdeck stop all',
+      '  Ctrl+C stop  ·  logdeck stop',
     ])
   })
 

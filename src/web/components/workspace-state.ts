@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { countForChip } from '../../shared/levels.ts'
+import { countForChip, levelCountTotal } from '../../shared/levels.ts'
 import { normalizeParseRules, type ParseRules } from '../../shared/parse-rules.ts'
 import type { LogRecord } from '../../shared/types.ts'
 import { patchSettings, saveStream } from '../app/api.ts'
@@ -12,7 +12,7 @@ import {
   type Prefs,
   saveInspectorWidth,
 } from '../app/prefs.ts'
-import { levelCountTotal, reconnectNow, useStreams } from '../app/store.ts'
+import { reconnectNow, useStreams } from '../app/store.ts'
 import { useUi, type WorkspaceView } from '../app/ui.ts'
 import { useKeyboardShortcuts } from '../app/use-keyboard-shortcuts.ts'
 import { usePrefsEffects } from '../app/use-prefs-effects.ts'
@@ -28,7 +28,7 @@ import {
 import { formatNumber } from '../lib/format-time.ts'
 import { useMediaQuery } from '../lib/media.ts'
 import { pendingCount } from '../lib/pause.ts'
-import { loadPresets, type Preset } from '../lib/presets.ts'
+import { type Preset, readPresets, savePresets } from '../lib/presets.ts'
 import { buildPrintPages } from '../lib/print-sheet.ts'
 import { downloadText, exportRecords, exportText } from './export.tsx'
 import {
@@ -45,6 +45,7 @@ import {
   useDerivedCounts,
   useDerivedRecords,
   useQuickStartAdvance,
+  useRecordIndex,
   useSelectionSync,
   useVisibleRecords,
 } from './workspace-derivations.ts'
@@ -54,6 +55,7 @@ export type { PdfState, SheetName }
 export type Workspace = {
   zeroStreams: boolean
   bufferCap: number
+  savedZone: Prefs['zone']
   onBackToLogs: () => void
   stream: {
     data: StreamData
@@ -72,6 +74,8 @@ export type Workspace = {
     inspectorWidth: number
     onInspectorWidth: (width: number) => void
     onResetInspectorWidth: () => void
+    rules: ParseRules
+    zone: Prefs['zone']
   }
   rail: {
     openSheet: (target: SheetName) => void
@@ -147,7 +151,13 @@ export function useWorkspace(): Workspace {
   const [filter, setFilter] = useState<FilterState>(() => ({ ...DEFAULT_FILTER }))
   const [revealTick, setRevealTick] = useState(0)
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT)
-  const [presets, setPresets] = useState<Preset[]>(() => loadPresets(window.localStorage))
+  const [presets, setPresets] = useState<Preset[]>(() => readPresets(window.localStorage).presets)
+
+  useEffect(() => {
+    const stored = readPresets(window.localStorage)
+    if (!stored.pruned) return
+    savePresets(window.localStorage, stored.presets)
+  }, [])
   const [sheet, setSheet] = useState<SheetName>(null)
   const [rules, setRules] = useState<ParseRules>(() => loadParseRules())
   const [clearTarget, setClearTarget] = useState<string | null>(null)
@@ -181,8 +191,8 @@ export function useWorkspace(): Workspace {
   useQuickStartAdvance(zeroStreams, screen, setScreen)
   useSelectionSync(active, derivedRecords, select)
 
-  const paused = active !== null && active.pausedAt !== null
-  const pending = active === null ? 0 : pendingCount(derivedRecords, active.pausedAt)
+  const paused = active !== null && active.pausedSeq !== null
+  const pending = active === null ? 0 : pendingCount(derivedRecords, active.pausedSeq)
 
   const toggleTheme = (): void => {
     setPrefs((state) => ({ ...state, theme: flippedTheme(state.theme) }))
@@ -203,10 +213,8 @@ export function useWorkspace(): Workspace {
     (entry) => entry.kind === 'pipe' && entry.status === 'stopped',
   )
 
-  const selectedRecord =
-    active === null || selectedSeq === null
-      ? null
-      : (derivedRecords.find((record) => record.seq === selectedSeq) ?? null)
+  const selectedIndex = useRecordIndex(derivedRecords)
+  const selectedRecord = selectedSeq === null ? null : (selectedIndex.get(selectedSeq) ?? null)
   const showDetailSheet = narrow && inspectorOpen && selectedRecord !== null
 
   const saveActiveLog = async (id: string, name: string): Promise<void> => {
@@ -228,7 +236,7 @@ export function useWorkspace(): Workspace {
 
   const togglePause = (): void => {
     if (active === null) return
-    setPaused(active.id, active.pausedAt === null)
+    setPaused(active.id, active.pausedSeq === null)
   }
 
   const resetInspectorWidth = (): void => updateInspectorWidth(defaultInspectorWidth())
@@ -466,6 +474,7 @@ export function useWorkspace(): Workspace {
   return {
     zeroStreams,
     bufferCap,
+    savedZone: prefs.zone,
     onBackToLogs: () => setWorkspaceView('stream'),
     stream: { data, actions, filter, sort, prefs, presets },
     exportMenu: {
@@ -483,6 +492,8 @@ export function useWorkspace(): Workspace {
       inspectorWidth,
       onInspectorWidth: updateInspectorWidth,
       onResetInspectorWidth: resetInspectorWidth,
+      rules,
+      zone: prefs.zone,
     },
     rail: {
       openSheet: setSheet,

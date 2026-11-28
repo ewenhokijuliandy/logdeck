@@ -4,17 +4,6 @@ export type Screen = 'stream' | 'quick'
 
 export type WorkspaceView = 'stream' | 'compare' | 'prettify' | 'merge' | 'graphql' | 'saved'
 
-export type CompareStats = {
-  added: number
-  removed: number
-  changed: number
-  total: number
-}
-
-export type PrettyStats = {
-  lines: number
-}
-
 type UiState = {
   screen: Screen
   workspaceView: WorkspaceView
@@ -22,9 +11,7 @@ type UiState = {
   selectedMergedKey: string | null
   isolateTrace: string | null
   inspectorOpen: boolean
-  theme: 'dark' | 'light'
-  compareStats: CompareStats | null
-  prettyStats: PrettyStats | null
+  resolvedTheme: 'dark' | 'light'
 }
 
 type UiActions = {
@@ -34,9 +21,7 @@ type UiActions = {
   selectMerged: (key: string | null) => void
   setIsolate: (trace: string | null) => void
   setInspectorOpen: (open: boolean) => void
-  setTheme: (theme: 'dark' | 'light') => void
-  setCompareStats: (stats: CompareStats | null) => void
-  setPrettyStats: (stats: PrettyStats | null) => void
+  setResolvedTheme: (theme: 'dark' | 'light') => void
 }
 
 export const useUi = create<UiState & UiActions>((set) => ({
@@ -46,9 +31,7 @@ export const useUi = create<UiState & UiActions>((set) => ({
   selectedMergedKey: null,
   isolateTrace: null,
   inspectorOpen: false,
-  theme: 'dark',
-  compareStats: null,
-  prettyStats: null,
+  resolvedTheme: 'dark',
 
   setScreen: (screen) => set({ screen }),
 
@@ -59,10 +42,7 @@ export const useUi = create<UiState & UiActions>((set) => ({
       if (streamId === null) return { selectedSeq: {}, isolateTrace: null }
       const nextSelected: Record<string, number | null> = { ...state.selectedSeq }
       if (seq !== null || nextSelected[streamId] !== undefined) nextSelected[streamId] = seq
-      return {
-        selectedSeq: nextSelected,
-        isolateTrace: streamId === null ? null : state.isolateTrace,
-      }
+      return { selectedSeq: nextSelected, isolateTrace: state.isolateTrace }
     }),
 
   selectMerged: (selectedMergedKey) => set({ selectedMergedKey }),
@@ -71,9 +51,5 @@ export const useUi = create<UiState & UiActions>((set) => ({
 
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
 
-  setTheme: (theme) => set({ theme }),
-
-  setCompareStats: (compareStats) => set({ compareStats }),
-
-  setPrettyStats: (prettyStats) => set({ prettyStats }),
+  setResolvedTheme: (resolvedTheme) => set({ resolvedTheme }),
 }))

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
+import { inactiveStreamsOf } from '../app/store.ts'
 import type { StreamEntry } from '../app/stream-entry.ts'
-import { closeInactiveBody, closeInactiveTitle, inactiveStreamsOf } from './sheets-model.ts'
+import { closeInactiveBody, closeInactiveTitle } from './sheets-model.ts'
 
 function entry(name: string, kind: 'pipe' | 'manual', status: 'active' | 'stopped'): StreamEntry {
   return {
@@ -23,7 +24,7 @@ function entry(name: string, kind: 'pipe' | 'manual', status: 'active' | 'stoppe
     },
     firstSeq: null,
     lastSeq: null,
-    pausedAt: null,
+    pausedSeq: null,
     cleared: false,
   } as unknown as StreamEntry
 }

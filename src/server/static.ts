@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import type { Hono } from 'hono'
@@ -26,9 +25,13 @@ export function registerStaticRoutes(app: Hono, webRoot: string): void {
     const relative = requestPath === '/' ? 'index.html' : requestPath.replace(/^\//, '')
     const absolute = resolve(root, relative)
     if (!absolute.startsWith(root + sep)) return c.text('forbidden', 403)
-    if (!existsSync(absolute)) return c.text('not found', 404)
 
-    const data = await readFile(absolute)
+    let data: Buffer
+    try {
+      data = await readFile(absolute)
+    } catch {
+      return c.text('not found', 404)
+    }
     const mime = MIME_TYPES[extname(absolute).toLowerCase()] ?? 'application/octet-stream'
     return c.body(new Uint8Array(data), 200, { 'Content-Type': mime })
   })

@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react'
 import type { LogRecord } from '../../shared/types.ts'
 import { buildSignal } from '../lib/filters.ts'
 import type { Zone } from '../lib/format-time.ts'
@@ -5,8 +6,8 @@ import { formatClock } from '../lib/format-time.ts'
 
 const TICK_KINDS = new Set(['warn', 'error', 'fatal', 'trace'])
 
-export function SignalStrip({ records, zone }: { records: readonly LogRecord[]; zone: Zone }) {
-  const signal = buildSignal(records)
+function SignalStripView({ records, zone }: { records: readonly LogRecord[]; zone: Zone }) {
+  const signal = useMemo(() => buildSignal(records), [records])
   return (
     <div className="signal">
       <span className="signal-label">Last 60 s</span>
@@ -21,3 +22,5 @@ export function SignalStrip({ records, zone }: { records: readonly LogRecord[]; 
     </div>
   )
 }
+
+export const SignalStrip = memo(SignalStripView)

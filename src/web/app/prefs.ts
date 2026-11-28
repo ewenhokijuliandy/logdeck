@@ -26,10 +26,24 @@ export const DEFAULT_PREFS: Prefs = {
   railExpanded: true,
 }
 
-function readJson<T>(key: string, fallback: T): T {
+function readRaw(key: string): string | null {
   try {
-    const raw = window.localStorage.getItem(key)
-    if (raw === null) return fallback
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeRaw(key: string, value: string): void {
+  bestEffort(() => {
+    window.localStorage.setItem(key, value)
+  })
+}
+
+function readJson<T>(key: string, fallback: T): T {
+  const raw = readRaw(key)
+  if (raw === null) return fallback
+  try {
     const parsed = JSON.parse(raw)
     if (parsed === null || typeof parsed !== 'object') return fallback
     return parsed as T
@@ -54,9 +68,7 @@ function isTheme(value: unknown): value is ThemeChoice {
 }
 
 export function savePrefs(prefs: Prefs): void {
-  bestEffort(() => {
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
-  })
+  writeRaw(PREFS_KEY, JSON.stringify(prefs))
 }
 
 export function resolveTheme(choice: ThemeChoice): 'dark' | 'light' {
@@ -69,9 +81,9 @@ export function applyTheme(choice: ThemeChoice): void {
 }
 
 export function loadTabOrder(): string[] | null {
+  const raw = readRaw(TAB_ORDER_KEY)
+  if (raw === null) return null
   try {
-    const raw = window.localStorage.getItem(TAB_ORDER_KEY)
-    if (raw === null) return null
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return null
     return parsed.filter((entry) => typeof entry === 'string')
@@ -81,9 +93,7 @@ export function loadTabOrder(): string[] | null {
 }
 
 export function saveTabOrder(ids: readonly string[]): void {
-  bestEffort(() => {
-    window.localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(ids))
-  })
+  writeRaw(TAB_ORDER_KEY, JSON.stringify(ids))
 }
 
 export function defaultInspectorWidth(viewport = window.innerWidth): number {
@@ -97,19 +107,13 @@ export function clampInspectorWidth(width: number, viewport = window.innerWidth)
 }
 
 export function loadInspectorWidth(): number | null {
-  try {
-    const raw = window.localStorage.getItem(INSPECTOR_WIDTH_KEY)
-    if (raw === null) return null
-    const value = Number(raw)
-    if (!Number.isFinite(value)) return null
-    return clampInspectorWidth(value)
-  } catch {
-    return null
-  }
+  const raw = readRaw(INSPECTOR_WIDTH_KEY)
+  if (raw === null) return null
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return null
+  return clampInspectorWidth(value)
 }
 
 export function saveInspectorWidth(width: number): void {
-  bestEffort(() => {
-    window.localStorage.setItem(INSPECTOR_WIDTH_KEY, String(width))
-  })
+  writeRaw(INSPECTOR_WIDTH_KEY, String(width))
 }

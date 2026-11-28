@@ -24,7 +24,7 @@ export function App() {
           <TopBar
             {...workspace.topBar}
             exportDisabled={view === 'compare' || view === 'prettify'}
-            onExport={
+            exportMenu={
               <ExportMenuContent
                 count={workspace.exportMenu.count}
                 cap={workspace.bufferCap}
@@ -55,6 +55,7 @@ export function App() {
               <SavedView
                 active={view === 'saved'}
                 onOpenStream={() => workspace.rail.onStreams()}
+                zone={workspace.savedZone}
               />
             </div>
             <div hidden={view !== 'merge'} className="view-slot">

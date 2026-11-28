@@ -3,17 +3,17 @@ import { BUFFER_CAP_DEFAULT, normalizeBufferCap } from '../../shared/buffer-cap.
 import type { LevelCounts } from '../../shared/levels.ts'
 import { allocateStreamName, uniqueStreamName } from '../../shared/name-allocator.ts'
 import { streamNameProblem } from '../../shared/stream-name.ts'
-import type {
-  LogLevel,
-  LogRecord,
-  StreamMeta,
-  StreamSnapshot,
-  StreamStatus,
-} from '../../shared/types.ts'
+import type { LogRecord, StreamMeta, StreamSnapshot, StreamStatus } from '../../shared/types.ts'
 import { hasGap } from '../lib/stream-merge.ts'
 import { clearStreamBuffer, deleteStream, fetchJson, patchStreamName } from './api.ts'
 import { loadTabOrder, saveTabOrder } from './prefs.ts'
-import { entryFromSnapshot, type StreamEntry, trimEntryToCap } from './stream-entry.ts'
+import {
+  entryFromSnapshot,
+  inactiveStreamsOf,
+  type StreamEntry,
+  type StreamKind,
+  trimEntryToCap,
+} from './stream-entry.ts'
 import {
   addStreamEntry,
   appendRecords,
@@ -29,6 +29,7 @@ import {
 import { type ConnectionPhase, createStreamSocket, type ServerEvent } from './ws-client.ts'
 
 export type { StreamEntry, StreamKind } from './stream-entry.ts'
+export { inactiveStreamsOf } from './stream-entry.ts'
 
 export type RenameResult = { ok: true } | { ok: false; error: string }
 
@@ -44,7 +45,6 @@ type StreamUpdatePayload = {
 type StoreState = {
   streams: StreamEntry[]
   activeId: string | null
-  manualCounter: number
   cleared: string[]
   connection: ConnectionPhase
   simulatedLost: boolean
@@ -98,10 +98,10 @@ function handleStreamRemoved(event: ServerEvent): void {
   if (id === null) return
   useStreams.setState((state) => {
     const next = removeStreamEntry(state.streams, id)
-    saveTabOrder(next.map((item) => item.id))
     const activeId = state.activeId === id ? (next[0]?.id ?? null) : state.activeId
     return { streams: next, activeId }
   })
+  saveTabOrder(useStreams.getState().streams.map((item) => item.id))
 }
 
 function handleLogsAppended(event: ServerEvent): void {
@@ -135,6 +135,49 @@ function handleSettingsUpdated(event: ServerEvent): void {
   useStreams.getState().setBufferCap(cap)
 }
 
+function idsOf(entries: readonly StreamEntry[], kind: StreamKind): string[] {
+  return entries.filter((entry) => entry.kind === kind).map((entry) => entry.id)
+}
+
+function applyClosedStreams(closed: ReadonlySet<string>): void {
+  useStreams.setState((state) => {
+    const next = state.streams.filter((entry) => !closed.has(entry.id))
+    return {
+      streams: next,
+      activeId: closed.has(state.activeId ?? '') ? (next[0]?.id ?? null) : state.activeId,
+      cleared: state.cleared.filter((item) => !closed.has(item)),
+    }
+  })
+  saveTabOrder(useStreams.getState().streams.map((item) => item.id))
+}
+
+async function closeStreams(
+  entries: readonly StreamEntry[],
+  failureMessage: string,
+): Promise<void> {
+  if (entries.length === 0) return
+  const pipeIds = idsOf(entries, 'pipe')
+  const manualIds = idsOf(entries, 'manual')
+  const results = await Promise.allSettled(pipeIds.map((id) => deleteStream(id)))
+  const failed = pipeIds.filter((_, index) => {
+    const result = results[index]
+    if (result === undefined) return true
+    if (result.status === 'rejected') return true
+    return !result.value.ok
+  })
+  const closed = new Set([...manualIds, ...pipeIds.filter((id) => !failed.includes(id))])
+  useStreams.setState((state) => {
+    const next = state.streams.filter((entry) => !closed.has(entry.id))
+    return {
+      streams: next,
+      activeId: closed.has(state.activeId ?? '') ? (next[0]?.id ?? null) : state.activeId,
+      cleared: state.cleared.filter((item) => !closed.has(item)),
+      lastError: failed.length === 0 ? null : failureMessage,
+    }
+  })
+  saveTabOrder(useStreams.getState().streams.map((item) => item.id))
+}
+
 const EVENT_HANDLERS: Record<string, (event: ServerEvent) => void> = {
   'stream:created': handleStreamCreated,
   'stream:updated': handleStreamUpdated,
@@ -147,7 +190,6 @@ const EVENT_HANDLERS: Record<string, (event: ServerEvent) => void> = {
 export const useStreams = create<StoreState & StoreActions>((set, get) => ({
   streams: [],
   activeId: null,
-  manualCounter: 0,
   cleared: [],
   connection: 'connecting',
   simulatedLost: false,
@@ -202,11 +244,8 @@ export const useStreams = create<StoreState & StoreActions>((set, get) => ({
       },
       get().bufferCap,
     )
-    set((state) => {
-      const next = [...state.streams, entry]
-      saveTabOrder(next.map((item) => item.id))
-      return { streams: next, activeId: entry.id, manualCounter: state.manualCounter + 1 }
-    })
+    set((state) => ({ streams: [...state.streams, entry], activeId: entry.id }))
+    saveTabOrder(get().streams.map((item) => item.id))
   },
 
   setPaused: (id, paused) => {
@@ -244,15 +283,7 @@ export const useStreams = create<StoreState & StoreActions>((set, get) => ({
     const entry = get().streams.find((item) => item.id === id)
     if (entry === undefined) return
     if (entry.kind === 'manual') {
-      set((state) => {
-        const next = state.streams.filter((item) => item.id !== id)
-        saveTabOrder(next.map((item) => item.id))
-        return {
-          streams: next,
-          activeId: state.activeId === id ? (next[0]?.id ?? null) : state.activeId,
-          cleared: state.cleared.filter((item) => item !== id),
-        }
-      })
+      applyClosedStreams(new Set([id]))
       return
     }
     const outcome = await deleteStream(id)
@@ -260,54 +291,11 @@ export const useStreams = create<StoreState & StoreActions>((set, get) => ({
   },
 
   closeAllStreams: async () => {
-    const entries = get().streams
-    if (entries.length === 0) return
-    const manualIds = entries.filter((entry) => entry.kind === 'manual').map((entry) => entry.id)
-    const pipeIds = entries.filter((entry) => entry.kind === 'pipe').map((entry) => entry.id)
-    const results = await Promise.allSettled(pipeIds.map((id) => deleteStream(id)))
-    const failed = pipeIds.filter((_, index) => {
-      const result = results[index]
-      if (result === undefined) return true
-      if (result.status === 'rejected') return true
-      return !result.value.ok
-    })
-    const closed = new Set([...manualIds, ...pipeIds.filter((id) => !failed.includes(id))])
-    set((state) => {
-      const next = state.streams.filter((entry) => !closed.has(entry.id))
-      saveTabOrder(next.map((item) => item.id))
-      return {
-        streams: next,
-        activeId: closed.has(state.activeId ?? '') ? (next[0]?.id ?? null) : state.activeId,
-        cleared: state.cleared.filter((item) => !closed.has(item)),
-        lastError: failed.length === 0 ? null : 'Could not close every stream.',
-      }
-    })
+    await closeStreams(get().streams, 'Could not close every stream.')
   },
 
   closeInactiveStreams: async () => {
-    const targets = get().streams.filter(
-      (entry) => entry.kind === 'pipe' && entry.status === 'stopped',
-    )
-    if (targets.length === 0) return
-    const ids = targets.map((entry) => entry.id)
-    const results = await Promise.allSettled(ids.map((id) => deleteStream(id)))
-    const failed = ids.filter((_, index) => {
-      const result = results[index]
-      if (result === undefined) return true
-      if (result.status === 'rejected') return true
-      return !result.value.ok
-    })
-    const closed = new Set(ids.filter((id) => !failed.includes(id)))
-    set((state) => {
-      const next = state.streams.filter((entry) => !closed.has(entry.id))
-      saveTabOrder(next.map((item) => item.id))
-      return {
-        streams: next,
-        activeId: closed.has(state.activeId ?? '') ? (next[0]?.id ?? null) : state.activeId,
-        cleared: state.cleared.filter((item) => !closed.has(item)),
-        lastError: failed.length === 0 ? null : 'Could not close every inactive stream.',
-      }
-    })
+    await closeStreams(inactiveStreamsOf(get().streams), 'Could not close every inactive stream.')
   },
 
   clearStream: async (id) => {
@@ -320,11 +308,8 @@ export const useStreams = create<StoreState & StoreActions>((set, get) => ({
       }))
       return
     }
-    try {
-      await clearStreamBuffer(id)
-    } catch {
-      set({ lastError: 'Could not clear this stream.' })
-    }
+    const outcome = await clearStreamBuffer(id)
+    if (!outcome.ok) set({ lastError: outcome.error })
   },
 
   boot: async () => {
@@ -335,27 +320,41 @@ export const useStreams = create<StoreState & StoreActions>((set, get) => ({
     }
     const settings = await fetchJson<{ bufferCap?: unknown }>('/api/settings')
     const cap = normalizeBufferCap(settings?.bufferCap) ?? get().bufferCap
-    const previous = new Map(get().streams.map((entry) => [entry.id, entry]))
-    const entries: StreamEntry[] = []
-    for (const item of meta) {
-      const snapshot = await fetchJson<StreamSnapshot>(`/api/streams/${item.id}/logs`)
-      if (snapshot === null) continue
-      const existing = previous.get(item.id)
-      entries.push({
-        ...entryFromSnapshot(item, snapshot, cap),
-        pausedAt: existing?.pausedAt ?? null,
-      })
-    }
-    for (const entry of previous.values()) {
-      if (entry.kind === 'manual') entries.push(trimEntryToCap(entry, cap))
-    }
-    const ordered = orderByStoredIds(entries, loadTabOrder() ?? [])
-    const current = get().activeId
-    set({
-      streams: ordered,
-      activeId: ordered.some((entry) => entry.id === current) ? current : (ordered[0]?.id ?? null),
-      bootError: null,
-      bufferCap: cap,
+    const snapshots = await Promise.all(
+      meta.map(async (item) => {
+        const snapshot = await fetchJson<StreamSnapshot>(`/api/streams/${item.id}/logs`)
+        return { item, snapshot }
+      }),
+    )
+    set((state) => {
+      const previous = new Map(state.streams.map((entry) => [entry.id, entry]))
+      const entries: StreamEntry[] = []
+      for (const { item, snapshot } of snapshots) {
+        if (snapshot === null) continue
+        const existing = previous.get(item.id)
+        if (existing === undefined) {
+          entries.push(entryFromSnapshot(item, snapshot, cap))
+          continue
+        }
+        entries.push({
+          ...applySnapshot(existing, snapshot, cap),
+          name: item.name,
+          status: snapshot.status,
+        })
+      }
+      for (const entry of previous.values()) {
+        if (entry.kind === 'manual') entries.push(trimEntryToCap(entry, cap))
+      }
+      const ordered = orderByStoredIds(entries, loadTabOrder() ?? [])
+      const current = state.activeId
+      return {
+        streams: ordered,
+        activeId: ordered.some((entry) => entry.id === current)
+          ? current
+          : (ordered[0]?.id ?? null),
+        bootError: null,
+        bufferCap: cap,
+      }
     })
   },
 
@@ -364,7 +363,10 @@ export const useStreams = create<StoreState & StoreActions>((set, get) => ({
     const since = entry?.lastSeq ?? null
     const query = since === null ? '' : `?since=${String(since)}`
     const snapshot = await fetchJson<StreamSnapshot>(`/api/streams/${id}/logs${query}`)
-    if (snapshot === null) return
+    if (snapshot === null) {
+      set({ lastError: 'Could not refresh this stream.' })
+      return
+    }
     set((state) => ({
       streams: state.streams.map((item) =>
         item.id === id ? applySnapshot(item, snapshot, state.bufferCap) : item,
@@ -407,10 +409,4 @@ export function openSocket(): void {
 
 export function reconnectNow(): void {
   streamSocket?.reconnect()
-}
-
-export function levelCountTotal(counts: LevelCounts): number {
-  let total = 0
-  for (const key of Object.keys(counts) as LogLevel[]) total += counts[key]
-  return total
 }

@@ -48,15 +48,7 @@ export class BroadcastHub {
       clearTimeout(this.timer)
       this.timer = null
     }
-    for (const [streamId, slot] of this.pending) {
-      this.broadcast({
-        type: 'logs:appended',
-        streamId,
-        records: slot.records,
-        dropped: slot.dropped,
-      })
-    }
-    this.pending.clear()
+    for (const streamId of [...this.pending.keys()]) this.flushStream(streamId)
   }
 
   flushStream(streamId: string): void {

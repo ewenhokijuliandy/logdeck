@@ -31,12 +31,14 @@ export function JsonLine({ text }: { text: string }) {
 
 export function JsonText({ text }: { text: string }) {
   const lines = text.split('\n')
+  let offset = 0
   return (
     <>
       {lines.map((line, index) => {
-        const offset = lines.slice(0, index).join('\n').length
+        const key = `line-${String(offset)}`
+        offset += line.length + 1
         return (
-          <span key={`line-${String(offset)}`}>
+          <span key={key}>
             <JsonLine text={line} />
             {index === lines.length - 1 ? null : '\n'}
           </span>

@@ -81,7 +81,7 @@ export function searchTextOf(record: LogRecord): string {
   return text
 }
 
-export function bufferNow(records: readonly LogRecord[]): number {
+export function bufferNow(records: readonly { ts: number | null }[]): number {
   let newest = 0
   for (const record of records) {
     if (record.ts !== null && record.ts > newest) newest = record.ts
@@ -93,43 +93,37 @@ export type SearchMatcher = {
   test: (haystack: string) => boolean
 }
 
-export function compileSearch(
-  state: Pick<FilterState, 'query' | 'regexMode'>,
-): SearchMatcher | null {
+export type SearchCheck = { matcher: SearchMatcher | null } | { error: string }
+
+export function checkSearch(state: Pick<FilterState, 'query' | 'regexMode'>): SearchCheck {
   const query = state.query.trim()
-  if (query === '') return null
+  if (query.length > MAX_PATTERN_LENGTH) {
+    return {
+      error: `Search is limited to ${MAX_PATTERN_LENGTH.toLocaleString('en-US')} characters`,
+    }
+  }
+  if (query === '') return { matcher: null }
   if (!state.regexMode) {
     const needle = query.toLowerCase()
-    return { test: (haystack) => haystack.includes(needle) }
+    return { matcher: { test: (haystack) => haystack.includes(needle) } }
   }
   try {
     const expression = new RegExp(query, 'i')
-    return { test: (haystack) => expression.test(haystack) }
+    return { matcher: { test: (haystack) => expression.test(haystack) } }
   } catch {
-    return { test: () => false }
+    return { error: 'Invalid regular expression' }
   }
 }
 
 export function filterError(state: Pick<FilterState, 'query' | 'regexMode'>): string | null {
-  const query = state.query.trim()
-  if (query.length > MAX_PATTERN_LENGTH) {
-    return `Search is limited to ${MAX_PATTERN_LENGTH.toLocaleString('en-US')} characters`
-  }
-  if (!state.regexMode) return null
-  if (query === '') return null
-  try {
-    new RegExp(query, 'i')
-    return null
-  } catch {
-    return 'Invalid regular expression'
-  }
+  const check = checkSearch(state)
+  if ('error' in check) return check.error
+  return null
 }
 
 export function rangeError(state: Pick<FilterState, 'range' | 'from' | 'to'>): string | null {
   if (state.range !== 'custom') return null
-  if (state.from === null || state.to === null) return 'Choose a start and end time'
-  if (state.from > state.to) return 'Start must be before end'
-  return null
+  return customRangeError(state.from, state.to)
 }
 
 export type RangeWindow = {
@@ -169,24 +163,59 @@ export function customRangeError(from: number | null, to: number | null): string
   return null
 }
 
+export type FilterContext = {
+  state: FilterState
+  isolateTrace: string | null
+  range: RangeWindow | null
+  matcher: SearchMatcher | null
+  error: boolean
+}
+
+export function prepareFilter(
+  state: FilterState,
+  isolateTrace: string | null,
+  now: number,
+): FilterContext {
+  const check = checkSearch(state)
+  if ('error' in check) {
+    return { state, isolateTrace, range: null, matcher: null, error: true }
+  }
+  return {
+    state,
+    isolateTrace,
+    range: rangeWindow(state, now),
+    matcher: check.matcher,
+    error: false,
+  }
+}
+
+export function recordMatches(
+  record: LogRecord,
+  context: FilterContext,
+  haystack: string,
+): boolean {
+  if (context.isolateTrace !== null && !record.ids.includes(context.isolateTrace)) return false
+  if (!chipShowsRecord(context.state.chips, record.level)) return false
+  if (context.state.range !== 'all') {
+    if (record.ts === null) return false
+    const range = context.range
+    if (range !== null && record.ts < range.floor) return false
+    if (range !== null && record.ts > range.ceiling) return false
+  }
+  if (context.matcher !== null && !context.matcher.test(haystack)) return false
+  return true
+}
+
 export function visibleRecords(
   records: readonly LogRecord[],
   state: FilterState,
   isolateTrace: string | null,
 ): LogRecord[] {
-  if (filterError(state) !== null) return []
-  const matcher = compileSearch(state)
-  const window = rangeWindow(state, bufferNow(records))
+  const context = prepareFilter(state, isolateTrace, bufferNow(records))
+  if (context.error) return []
   const result: LogRecord[] = []
   for (const record of records) {
-    if (isolateTrace !== null && !record.ids.includes(isolateTrace)) continue
-    if (!chipShowsRecord(state.chips, record.level)) continue
-    if (state.range !== 'all') {
-      if (record.ts === null) continue
-      if (window !== null && record.ts < window.floor) continue
-      if (window !== null && record.ts > window.ceiling) continue
-    }
-    if (matcher !== null && !matcher.test(searchTextOf(record))) continue
+    if (!recordMatches(record, context, searchTextOf(record))) continue
     result.push(record)
   }
   return result
@@ -213,6 +242,7 @@ export type SignalView = {
 export function buildSignal(records: readonly LogRecord[]): SignalView {
   const now = bufferNow(records)
   const bins = new Array(60).fill('none') as string[]
+  const binWeights = new Array<number>(60).fill(-1)
   let noteTs: number | null = null
   let noteLabel = ''
   let noteSeverity = -1
@@ -220,10 +250,12 @@ export function buildSignal(records: readonly LogRecord[]): SignalView {
     if (record.ts === null) continue
     const age = Math.floor((now - record.ts) / 1000)
     if (age < 0 || age > 59) continue
-    const index = 59 - age
-    const current = bins[index] === 'none' ? -1 : (SEVERITY[bins[index] as LogLevel] ?? -1)
-    if (SEVERITY[record.level] > current) bins[index] = record.level
     const weight = SEVERITY[record.level] ?? -1
+    const index = 59 - age
+    if (weight > binWeights[index]) {
+      binWeights[index] = weight
+      bins[index] = record.level
+    }
     if (weight >= 2 && weight > noteSeverity) {
       noteSeverity = weight
       noteTs = record.ts

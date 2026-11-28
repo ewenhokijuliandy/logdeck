@@ -3,8 +3,16 @@ import type { StreamMeta } from '../../shared/types.ts'
 export const FETCH_TIMEOUT_MS = 4000
 
 const RENAME_FAILED = 'Could not rename this stream.'
+const CLEAR_FAILED = 'Could not clear this stream.'
+const SAVE_FAILED = 'Could not save this log.'
+const RENAME_SAVED_FAILED = 'Could not rename this saved log.'
+const DELETE_SAVED_FAILED = 'Could not delete this saved log.'
+const DELETE_FAILED = 'Could not close this stream.'
+const SETTINGS_FAILED = 'Could not save the buffer limit.'
 
 export type RenameOutcome = { ok: true; name: string } | { ok: false; error: string }
+export type DeleteOutcome = { ok: true } | { ok: false; error: string }
+export type ClearOutcome = { ok: true } | { ok: false; error: string }
 
 const joinPath = (path: string): string => `${window.location.origin}${path}`
 
@@ -18,52 +26,63 @@ export async function fetchJson<T>(path: string): Promise<T | null> {
   }
 }
 
-function renameErrorFromBody(raw: string): string {
+function errorFromBody(text: string, fallback: string): string {
   try {
-    const parsed = JSON.parse(raw) as { error?: unknown }
+    const parsed = JSON.parse(text) as { error?: unknown }
     if (typeof parsed.error === 'string') return parsed.error
-    return RENAME_FAILED
+    return fallback
   } catch {
-    return RENAME_FAILED
+    return fallback
+  }
+}
+
+type JsonResponse = { ok: boolean; status: number; body: string }
+
+const FAILED_RESPONSE: JsonResponse = { ok: false, status: 0, body: '' }
+
+async function requestJson(path: string, init: RequestInit): Promise<JsonResponse> {
+  try {
+    const response = await fetch(joinPath(path), {
+      ...init,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    })
+    const body = await response.text()
+    return { ok: response.ok, status: response.status, body }
+  } catch {
+    return FAILED_RESPONSE
+  }
+}
+
+function parseBody<T>(body: string): T | null {
+  try {
+    return JSON.parse(body) as T
+  } catch {
+    return null
   }
 }
 
 export async function patchStreamName(id: string, name: string): Promise<RenameOutcome> {
-  try {
-    const response = await fetch(joinPath(`/api/streams/${id}`), {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name }),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      const raw = await response.text()
-      return { ok: false, error: renameErrorFromBody(raw) }
-    }
-    const meta = (await response.json()) as StreamMeta
-    return { ok: true, name: meta.name }
-  } catch {
-    return { ok: false, error: RENAME_FAILED }
-  }
+  const response = await requestJson(`/api/streams/${id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  if (!response.ok) return { ok: false, error: errorFromBody(response.body, RENAME_FAILED) }
+  const meta = parseBody<StreamMeta>(response.body)
+  if (meta === null) return { ok: false, error: RENAME_FAILED }
+  return { ok: true, name: meta.name }
 }
-
-export type DeleteOutcome = { ok: true } | { ok: false; error: string }
 
 export async function deleteStream(id: string): Promise<DeleteOutcome> {
-  try {
-    const response = await fetch(joinPath(`/api/streams/${id}`), {
-      method: 'DELETE',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) return { ok: false, error: 'Could not close this stream.' }
-    return { ok: true }
-  } catch {
-    return { ok: false, error: 'Could not close this stream.' }
-  }
+  const response = await requestJson(`/api/streams/${id}`, { method: 'DELETE' })
+  if (!response.ok) return { ok: false, error: DELETE_FAILED }
+  return { ok: true }
 }
 
-export async function clearStreamBuffer(id: string): Promise<void> {
-  await fetch(joinPath(`/api/streams/${id}/clear`), { method: 'POST' })
+export async function clearStreamBuffer(id: string): Promise<ClearOutcome> {
+  const response = await requestJson(`/api/streams/${id}/clear`, { method: 'POST' })
+  if (!response.ok) return { ok: false, error: CLEAR_FAILED }
+  return { ok: true }
 }
 
 export type ServerSettings = {
@@ -73,28 +92,15 @@ export type ServerSettings = {
 export async function patchSettings(
   bufferCap: number,
 ): Promise<{ ok: true; settings: ServerSettings } | { ok: false; error: string }> {
-  try {
-    const response = await fetch(joinPath('/api/settings'), {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ bufferCap }),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      let message = 'Could not save the buffer limit.'
-      try {
-        const parsed = (await response.json()) as { error?: unknown }
-        if (typeof parsed.error === 'string') message = parsed.error
-      } catch {
-        message = 'Could not save the buffer limit.'
-      }
-      return { ok: false, error: message }
-    }
-    const settings = (await response.json()) as ServerSettings
-    return { ok: true, settings }
-  } catch {
-    return { ok: false, error: 'Could not save the buffer limit.' }
-  }
+  const response = await requestJson('/api/settings', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bufferCap }),
+  })
+  if (!response.ok) return { ok: false, error: errorFromBody(response.body, SETTINGS_FAILED) }
+  const settings = parseBody<ServerSettings>(response.body)
+  if (settings === null) return { ok: false, error: SETTINGS_FAILED }
+  return { ok: true, settings }
 }
 
 export type SavedCounts = {
@@ -122,9 +128,14 @@ export type SavedEnvelope = SavedMeta & {
 
 export type SaveOutcome = { ok: true; meta: SavedMeta } | { ok: false; error: string }
 
-export async function fetchSavedList(): Promise<SavedMeta[]> {
-  const list = await fetchJson<SavedMeta[]>('/api/saved')
-  return list ?? []
+export type SavedListOutcome = { ok: true; list: SavedMeta[] } | { ok: false; error: string }
+
+export async function fetchSavedList(): Promise<SavedListOutcome> {
+  const response = await requestJson('/api/saved', { method: 'GET' })
+  if (!response.ok) return { ok: false, error: 'Could not load saved logs.' }
+  const list = parseBody<SavedMeta[]>(response.body)
+  if (list === null) return { ok: false, error: 'Could not load saved logs.' }
+  return { ok: true, list }
 }
 
 export async function fetchSaved(id: string): Promise<SavedEnvelope | null> {
@@ -137,44 +148,31 @@ export async function saveStream(input: {
   zone: 'utc' | 'local'
   rules: unknown
 }): Promise<SaveOutcome> {
-  try {
-    const response = await fetch(joinPath('/api/saved'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) return { ok: false, error: await response.text() }
-    return { ok: true, meta: (await response.json()) as SavedMeta }
-  } catch {
-    return { ok: false, error: 'Could not save this log.' }
-  }
+  const response = await requestJson('/api/saved', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) return { ok: false, error: errorFromBody(response.body, SAVE_FAILED) }
+  const meta = parseBody<SavedMeta>(response.body)
+  if (meta === null) return { ok: false, error: SAVE_FAILED }
+  return { ok: true, meta }
 }
 
 export async function renameSavedLog(id: string, name: string): Promise<SaveOutcome> {
-  try {
-    const response = await fetch(joinPath(`/api/saved/${id}`), {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name }),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) return { ok: false, error: await response.text() }
-    return { ok: true, meta: (await response.json()) as SavedMeta }
-  } catch {
-    return { ok: false, error: 'Could not rename this saved log.' }
-  }
+  const response = await requestJson(`/api/saved/${id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  if (!response.ok) return { ok: false, error: errorFromBody(response.body, RENAME_SAVED_FAILED) }
+  const meta = parseBody<SavedMeta>(response.body)
+  if (meta === null) return { ok: false, error: RENAME_SAVED_FAILED }
+  return { ok: true, meta }
 }
 
 export async function deleteSavedLog(id: string): Promise<DeleteOutcome> {
-  try {
-    const response = await fetch(joinPath(`/api/saved/${id}`), {
-      method: 'DELETE',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) return { ok: false, error: 'Could not delete this saved log.' }
-    return { ok: true }
-  } catch {
-    return { ok: false, error: 'Could not delete this saved log.' }
-  }
+  const response = await requestJson(`/api/saved/${id}`, { method: 'DELETE' })
+  if (!response.ok) return { ok: false, error: DELETE_SAVED_FAILED }
+  return { ok: true }
 }

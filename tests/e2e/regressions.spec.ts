@@ -168,3 +168,37 @@ test('JSON syntax colouring renders and clears contrast targets', async ({ page 
 
   expect(unexpectedConsole(consoleWatch.problems)).toEqual([])
 })
+
+test('numeric stats render without a focus ring', async ({ page }) => {
+  const consoleWatch = watchConsole(page)
+  const pipe = startPipe('stat-numbers')
+  pipes.push(pipe)
+  await pipe.write([line(1), line(2), line(3)])
+  await waitForStream('stat-numbers')
+
+  await page.goto('/')
+  await expect(page.locator('.title-meta .num').first()).toBeVisible()
+
+  const report = await page.evaluate(() => {
+    const targets: Array<{ where: string; outline: string; radius: string; offset: string }> = []
+    for (const selector of ['.title-meta .num', '.statusbar .num']) {
+      for (const node of Array.from(document.querySelectorAll(selector))) {
+        const style = getComputedStyle(node)
+        targets.push({
+          where: selector,
+          outline: style.outlineStyle,
+          radius: style.borderRadius,
+          offset: style.outlineOffset,
+        })
+      }
+    }
+    return targets
+  })
+
+  expect(report.length).toBeGreaterThan(0)
+  for (const item of report) {
+    expect(item.outline, `outline on ${item.where}`).toBe('none')
+  }
+
+  expect(unexpectedConsole(consoleWatch.problems)).toEqual([])
+})

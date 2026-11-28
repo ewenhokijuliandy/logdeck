@@ -161,7 +161,7 @@ export function Rail({
 }
 
 export type RailProps = {
-  openSheet: (sheet: Exclude<SheetName, null> | null) => void
+  openSheet: (sheet: SheetName) => void
   toggleTheme: () => void
   onStreams: () => void
   onMerge: () => void
@@ -175,14 +175,14 @@ export type RailProps = {
 }
 
 function ThemeGlyph() {
-  const theme = useUi((state) => state.theme)
-  return <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+  const resolvedTheme = useUi((state) => state.resolvedTheme)
+  return <Icon name={resolvedTheme === 'dark' ? 'sun' : 'moon'} />
 }
 
 export function TopBar({
   openSheet,
   toggleTheme,
-  onExport,
+  exportMenu,
   onSimulateLoss,
   exportDisabled = false,
 }: TopBarProps) {
@@ -248,7 +248,7 @@ export function TopBar({
           <Icon name="chevron" />
         </button>
         <PopoverPanel control={manual} label="Export">
-          {onExport}
+          {exportMenu}
         </PopoverPanel>
         <button
           className="icon-btn"
@@ -265,24 +265,20 @@ export function TopBar({
 }
 
 export type TopBarProps = {
-  openSheet: (sheet: Exclude<SheetName, null> | null) => void
+  openSheet: (sheet: SheetName) => void
   toggleTheme: () => void
-  onExport: ReactNode
+  exportMenu: ReactNode
   onSimulateLoss: () => void
   exportDisabled?: boolean
 }
 
+const PHASE_LABELS: Partial<Record<string, string>> = {
+  connected: 'connected',
+  reconnecting: 'reconnecting',
+}
+
 function phaseLabel(phase: string): string {
-  switch (phase) {
-    case 'connected':
-      return 'connected'
-    case 'reconnecting':
-      return 'reconnecting'
-    case 'connecting':
-      return 'connecting'
-    default:
-      return 'connecting'
-  }
+  return PHASE_LABELS[phase] ?? 'connecting'
 }
 
 export function Statusbar({ showing, retained, dropped, zone }: StatusbarProps) {

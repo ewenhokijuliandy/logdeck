@@ -60,6 +60,7 @@
     {
       "includes": [
         "src/web/components/logs.tsx",
+        "src/web/components/merge-view.tsx",
         "src/web/components/signal.tsx",
         "src/web/components/tabs.tsx",
         "src/web/components/toolbar.tsx",

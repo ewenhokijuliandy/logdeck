@@ -133,7 +133,7 @@ export function LogList({
             const record = visible[item.index]
             if (record === undefined) return null
             const selected = record.seq === activeSeq
-            const thread = threadFor(record, isolateTrace, selected)
+            const thread = threadState(record, isolateTrace, selected)
             return (
               <div
                 key={record.seq}
@@ -225,7 +225,7 @@ export type LogListProps = {
   onClearFilters?: () => void
 }
 
-function threadFor(record: LogRecord, isolateTrace: string | null, selected: boolean): string {
+function threadState(record: LogRecord, isolateTrace: string | null, selected: boolean): string {
   if (selected && record.ids.length > 0) return 'selected'
   if (isolateTrace !== null && record.ids.includes(isolateTrace)) return 'true'
   return 'false'

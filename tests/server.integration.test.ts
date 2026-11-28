@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -123,6 +124,54 @@ function closeInfo(socket: WebSocket, timeoutMs = 4000): Promise<{ code: number;
   })
 }
 
+function maskedTextFrame(payload: string): Buffer {
+  const body = Buffer.from(payload, 'utf8')
+  const mask = Buffer.from([0x12, 0x34, 0x56, 0x78])
+  const header: number[] = []
+  header.push(0x81)
+  if (body.length < 126) {
+    header.push(0x80 | body.length)
+  }
+  if (body.length >= 126) {
+    header.push(0x80 | 126, (body.length >> 8) & 0xff, body.length & 0xff)
+  }
+  const masked = Buffer.alloc(body.length)
+  for (let index = 0; index < body.length; index += 1) {
+    masked[index] = body[index] ^ mask[index % 4]
+  }
+  return Buffer.concat([Buffer.from(header), mask, masked])
+}
+
+function sendFramesImmediatelyAfterUpgrade(
+  port: number,
+  path: string,
+  frames: string[],
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({
+      host: '127.0.0.1',
+      port,
+      path,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': Buffer.from('0123456789abcdef').toString('base64'),
+      },
+    })
+    req.on('upgrade', (_response: IncomingMessage, socket: Socket) => {
+      socket.on('error', () => undefined)
+      socket.write(Buffer.concat(frames.map((frame) => maskedTextFrame(frame))))
+      setTimeout(() => {
+        socket.destroy()
+        resolve()
+      }, 120)
+    })
+    req.on('error', () => reject(new Error('upgrade failed')))
+    req.end()
+  })
+}
+
 type ServerEvent = { type: string; [key: string]: unknown }
 
 function messageQueue(socket: WebSocket): { next: (timeoutMs?: number) => Promise<ServerEvent> } {
@@ -193,7 +242,7 @@ describe('daemon server', () => {
     const info = JSON.parse(res.text) as Record<string, unknown>
     expect(info.ok).toBe(true)
     expect(info.pid).toBe(process.pid)
-    expect(info.version).toBe('1.4.1')
+    expect(info.version).toBe('1.4.2')
     expect(info.node).toBe(process.version)
     expect(info.port).toBe(server.port)
   })
@@ -209,7 +258,7 @@ describe('daemon server', () => {
       unknown
     >
     expect(first.version).toBe(second.version)
-    expect(first.version).toBe('1.4.1')
+    expect(first.version).toBe('1.4.2')
   })
 
   test('12k ingest yields 10k retained with dropped count and gap policy', async () => {
@@ -624,6 +673,30 @@ describe('daemon server', () => {
     const still = await snapshot(server, meta.id)
     expect(still.status).toBe('active')
     expect(still.records.length).toBe(5)
+  })
+
+  test('lines sent with a bad token during the handshake are never ingested', async () => {
+    const server = await boot()
+    const meta = await createStream(server, 'handshake-guarded')
+    const ingest = await openSocket(
+      new WebSocket(
+        `ws://127.0.0.1:${server.port}/ingest?stream=${meta.id}&token=${meta.ingestToken}`,
+      ),
+    )
+    await sendLines(ingest, makeLines(0, 2))
+    await waitForDepth(server, meta.id, 2)
+
+    await sendFramesImmediatelyAfterUpgrade(
+      server.port,
+      `/ingest?stream=${meta.id}&token=not-the-token`,
+      [JSON.stringify({ t: 'lines', lines: makeLines(900, 3) }), JSON.stringify({ t: 'end' })],
+    )
+
+    await sleep(150)
+    const state = await snapshot(server, meta.id)
+    expect(state.status).toBe('active')
+    expect(state.records.length).toBe(2)
+    expect(state.records.map((record) => record.raw)).not.toContain(makeLines(900, 1)[0])
   })
 
   test('a replacement ingest socket closes the first and keeps the stream active', async () => {
